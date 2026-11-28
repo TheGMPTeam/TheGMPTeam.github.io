@@ -1,25 +1,25 @@
 {
- "updated": "2026-11-28T16:44:49Z",
+ "updated": "2026-11-28T16:59:01Z",
  "host": "server",
  "os": "Ubuntu LTS",
- "uptime_s": 86838,
+ "uptime_s": 87690,
  "cpu": {
   "cores": 24,
-  "load1": "1.35",
-  "load5": "4.03",
-  "usage_pct": 4.4
+  "load1": "13.09",
+  "load5": "11.26",
+  "usage_pct": 4.8
  },
  "memory": {
   "total_mb": 124359,
-  "used_mb": 90442,
-  "pct": 72.7
+  "used_mb": 91237,
+  "pct": 73.4
  },
  "disks": [
   {
    "mount": "/",
    "total_gb": 1876,
-   "used_gb": 1670,
-   "pct": 89.0
+   "used_gb": 1675,
+   "pct": 89.3
   }
  ],
  "gpus": [
@@ -36,8 +36,8 @@
    "util_pct": 0,
    "vram_used_mb": 15071,
    "vram_total_mb": 16311,
-   "temp_c": 48,
-   "fan_pct": 38
+   "temp_c": 65,
+   "fan_pct": 77
   }
  ],
  "containers": [
