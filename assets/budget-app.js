@@ -207,10 +207,12 @@
     '<nav class="vgb-tabs"><button data-action="tab" data-tab="plan" class="on">PLAN</button>',
     '<button data-action="tab" data-tab="month">MONTH</button>',
     '<button data-action="tab" data-tab="settings">SETTINGS</button>',
-    '<button data-action="tab" data-tab="history">HISTORY</button></nav>',
+    '<button data-action="tab" data-tab="history">HISTORY</button>',
+    '<button data-action="tab" data-tab="planner">PLANNER</button></nav>',
     '</div>',
     '<main class="vgb-main">',
     '<section id="vgb-plan-sec"><div class="vgb-kpis" id="vgb-kpis"></div><div id="vgb-warn"></div>',
+    '<div class="vgb-chart" id="vgb-planchart"></div><div class="vgb-legend" id="vgb-planlegend"></div>',
     '<div class="vgb-cols"><article class="vgb-card"><h3>Income (set once, every month)</h3><div id="vgb-income"></div>',
     '<h3 class="vgb-sub">Bills due this month</h3><div id="vgb-bills"></div></article>',
     '<article class="vgb-card"><h3>Spending goals</h3><div id="vgb-goals"></div>',
@@ -232,7 +234,19 @@
     '<button data-action="delete-month">Delete this month</button><button data-action="reset-plan">Reset this plan</button></div>',
     '<p id="vgb-setnote" class="vgb-dim"></p></article>',
     '<article class="vgb-card"><h3>Categories</h3><div id="vgb-cats"></div></article></section>',
-    '<section id="vgb-history-sec" hidden><article class="vgb-card"><h3>Month history</h3><div id="vgb-history"></div></article></section>',
+    '<section id="vgb-history-sec" hidden><article class="vgb-card"><h3>Month history</h3><div id="vgb-history"></div>',
+    '<h3 class="vgb-sub">Twelve-month view</h3><div class="vgb-chart" id="vgb-trend"></div></article></section>',
+    '<section id="vgb-planner-sec" hidden>',
+    '<article class="vgb-card"><h3>Where the month goes</h3><div class="vgb-chart" id="vgb-waterfall"></div>',
+    '<div class="vgb-legend" id="vgb-legend"></div></article>',
+    '<article class="vgb-card"><h3>Suggested budget for each area</h3>',
+    '<p class="vgb-dim">Income minus the bills due this month, minus the savings slice. That is the money the areas below can be funded from - suggestions come from your own numbers, never from a template.</p>',
+    '<div id="vgb-plan-note"></div><div class="vgb-grid" id="vgb-planner"></div>',
+    '<div class="vgb-inline"><button data-action="apply-all">Apply all suggestions</button>',
+    '<button data-action="reset-suggest">Restore suggestions</button></div></article>',
+    '<article class="vgb-card"><h3>Next twelve months</h3><div class="vgb-chart" id="vgb-forecast"></div>',
+    '<p class="vgb-dim">Same recurring income and the same recurring bills, projected forward. Months you have not opened yet show the plan, not your spending.</p></article>',
+    '</section>',
     '</main>',
     '<div class="vgb-wizard" id="vgb-wiz" hidden><div class="vgb-wizbox"><h3 id="vgb-wiztitle">Setup</h3>',
     '<div id="vgb-wizbody"></div><div class="vgb-wizfoot"><button data-action="wiz-back">Back</button>',
@@ -359,7 +373,11 @@
         checkRow("Weekly split", "cat_split_" + c.id, !!c.weekly_split) + checkRow("Enabled", "cat_enabled_" + c.id, c.enabled !== false) + "</div>";
     }).join("");
     renderHistory();
+    renderPlanner();
+    renderCharts(month, p);
   }
+
+  function roundUp(v) { var n = Math.max(0, num(v, 0)); return n <= 0 ? 0 : Math.ceil(n / 10) * 10; }
 
   function renderHistory() {
     var keys = Object.keys(data.months).sort();
@@ -454,6 +472,123 @@
     render();
   }
 
+  /* ---------- charts (window.vgBudgetCharts is optional by design) ---------- */
+  var CHARTS = window.vgBudgetCharts || null;
+  var GOAL_KIND = { groceries: "food", eating_out: "eat", entertainment: "fun", gas_fillups: "fuel", household: "home" };
+  var GOAL_COLOR = { food: "var(--cyan,#00d9ff)", eat: "var(--violet,#8b5cf6)", fun: "var(--vgb-gold,#ffb347)", fuel: "var(--vgb-pos,#3fe0a0)", home: "var(--vgb-dim,#7d90a8)" };
+
+  function legendHTML(items) {
+    return items.map(function (s) {
+      return '<span class="vgb-lg"><i style="background:' + s.color + '"></i>' + esc(s.label) +
+        " <b>" + money(s.value) + "</b></span>";
+    }).join("");
+  }
+
+  function trendMonths(from, count) {
+    var out = [];
+    for (var i = 0; i < count; i++) {
+      var ym = shift(from, i - Math.floor(count / 2));
+      if (count % 2 === 0) ym = shift(from, i - count / 2);
+      var p = compute(ym);
+      out.push({ ym: ym, income: p.income, bills: p.ob, spent: p.goals.reduce(function (s, g) { return s + g.spent; }, 0), savings: p.savings });
+    }
+    return out;
+  }
+
+  function renderCharts(ym, p) {
+    if (!CHARTS) return;
+    try {
+      var segs = [{ label: "Bills", value: p.ob, kind: "bill" }, { label: "Savings", value: p.savings, kind: "savings" },
+        { label: "Spending areas", value: p.gt, kind: "goal" }, { label: "Left over", value: Math.max(0, p.unallocated), kind: "left" }];
+      if (p.shortfall > 0) segs = segs.slice(0, 3).concat([{ label: "Short by", value: p.shortfall, kind: "short" }]);
+      var bar = CHARTS.allocationBar({ currency: CUR, total: Math.max(p.income, p.ob + p.savings + p.gt), segments: segs });
+      if (bar) {
+        $("#vgb-planchart").innerHTML = bar;
+        $("#vgb-planlegend").innerHTML = legendHTML(segs.map(function (s) {
+          return { label: s.label, value: s.value, color: s.kind === "bill" ? "var(--vgb-neg,#ff5d5d)" : s.kind === "savings" ? "var(--vgb-gold,#ffb347)" : s.kind === "goal" ? "var(--violet,#8b5cf6)" : s.kind === "short" ? "var(--vgb-neg,#ff5d5d)" : "var(--vgb-pos,#3fe0a0)" };
+        }));
+      } else { $("#vgb-planchart").innerHTML = ""; $("#vgb-planlegend").innerHTML = ""; }
+
+      var wf = CHARTS.waterfall({ currency: CUR, total: p.income, deductions: [
+        { label: "Bills", value: p.ob, kind: "bill" }, { label: "Savings", value: p.savings, kind: "savings" },
+        { label: "Spending areas", value: p.gt, kind: "goal" }] });
+      $("#vgb-waterfall").innerHTML = wf || "";
+      $("#vgb-legend").innerHTML = legendHTML([
+        { label: "Income", value: p.income, color: "var(--vgb-pos,#3fe0a0)" },
+        { label: "Bills", value: p.ob, color: "var(--vgb-neg,#ff5d5d)" },
+        { label: "Savings", value: p.savings, color: "var(--vgb-gold,#ffb347)" },
+        { label: "Spending areas", value: p.gt, color: "var(--violet,#8b5cf6)" },
+        { label: p.unallocated < 0 ? "Short by" : "Left over", value: Math.abs(p.unallocated), color: p.unallocated < 0 ? "var(--vgb-neg,#ff5d5d)" : "var(--vgb-pos,#3fe0a0)" }]);
+
+      var items = p.goals.map(function (g) { return { label: g.label, budget: g.budget, spent: g.spent }; });
+      var rings = items.length ? CHARTS.categoryRings({ currency: CUR, items: items }) : "";
+      $("#vgb-goals").insertAdjacentHTML("afterbegin", rings || "");
+
+      var hist = Object.keys(data.months).sort().slice(-12);
+      if (hist.length > 1) {
+        var hm = hist.map(function (ym2) { var q = compute(ym2); return { ym: ym2, income: q.income, bills: q.ob, spent: q.goals.reduce(function (s, g) { return s + g.spent; }, 0), savings: q.savings }; });
+        $("#vgb-trend").innerHTML = CHARTS.monthlyTrend({ currency: CUR, months: hm, current: ym }) || "";
+      } else {
+        $("#vgb-trend").innerHTML = '<p class="vgb-dim">Open two months and the trend appears here.</p>';
+      }
+      $("#vgb-forecast").innerHTML = CHARTS.monthlyTrend({ currency: CUR, months: trendMonths(ym, 12), current: ym }) || "";
+    } catch (e) { /* charts are decoration - the app must keep working without them */ }
+  }
+
+  /* ---------- planner: budget every area from income minus bills ---------- */
+  var DEFAULT_WEIGHT = { groceries: 40, eating_out: 15, entertainment: 15, gas_fillups: 15, household: 15 };
+
+  function suggestAllocation(ym) {
+    var p = compute(ym);
+    var goalCats = cats("goal").filter(function (c) { return c.enabled !== false; });
+    var weightSum = goalCats.reduce(function (s, c) { return s + (num(c.suggest_weight) || DEFAULT_WEIGHT[c.id] || 10); }, 0);
+    var pool = Math.round(Math.max(0, p.available) * 100) / 100;
+    var out = [], running = 0;
+    goalCats.forEach(function (c, i) {
+      var w = num(c.suggest_weight) || DEFAULT_WEIGHT[c.id] || 10;
+      var s = pool <= 0 ? 0 : (i === goalCats.length - 1 ? Math.round((pool - running) * 100) / 100 : Math.round((pool * w / Math.max(1, weightSum)) * 100) / 100);
+      running = Math.round((running + s) * 100) / 100;
+      out.push({ id: c.id, label: c.label, current: Math.round(num(c.target || c.amount, 0) * 100) / 100, suggest: s,
+        weight: w, kind: GOAL_KIND[c.id] || "home", color: GOAL_COLOR[GOAL_KIND[c.id]] || GOAL_COLOR.home,
+        weekly: c.weekly_split, weeks: weeksOf(ym) });
+    });
+    return { rows: out, pool: pool, p: p };
+  }
+
+  function renderPlanner() {
+    var s = suggestAllocation(month), p = s.p;
+    var note = "";
+    if (p.income <= 0) {
+      note = '<p class="vgb-warn">No income set yet. Set it once in the setup or in SETTINGS and every area gets budgeted from it.</p>';
+    } else if (p.available < 0) {
+      note = '<p class="vgb-warn">Bills and the savings slice already exceed income by ' + money(-p.available) +
+        ". The areas cannot be funded this month - reduce a bill, lower the savings percent, or add income.</p>";
+    } else {
+      note = '<p class="vgb-dim">Funding pool for the areas this month: <b class="pos">' + money(s.pool) +
+        "</b> (" + money(p.income) + " in, " + money(p.ob) + " bills, " + money(p.savings) + " savings).</p>";
+    }
+    $("#vgb-plan-note").innerHTML = note;
+    $("#vgb-planner").innerHTML = s.rows.map(function (r) {
+      var delta = Math.round((r.suggest - r.current) * 100) / 100;
+      return '<div class="vgb-area"><div class="vgb-area-top"><b>' + esc(r.label) + "</b>" +
+        '<span class="vgb-pill" style="color:' + r.color + ';border-color:' + r.color + '">' + esc(r.kind) + "</span></div>" +
+        '<div class="vgb-area-figure"><label>Suggested</label><b style="color:' + r.color + '">' + money(r.suggest) + "</b></div>" +
+        '<div class="vgb-bar"><i style="width:' + (s.pool > 0 ? Math.max(0, Math.min(100, r.suggest / s.pool * 100)) : 0) + '%"></i></div>' +
+        '<p class="vgb-dim">' + (r.weekly ? "About " + money(Math.floor((r.suggest / r.weeks) * 100) / 100) + " a week across " + r.weeks + " weeks. " : "") +
+        "Now in plan: " + money(r.current) + (delta ? " (" + (delta > 0 ? "+" : "-") + money(Math.abs(delta)) + ")" : "") + "</p>" +
+        '<div class="vgb-inline"><input id="vgb-f-set_' + esc(r.id) + '" type="number" min="0" step="1" value="' + r.suggest + '" aria-label="Amount for ' + esc(r.label) + '">' +
+        '<button data-action="apply-one" data-id="' + esc(r.id) + '">Apply</button></div></div>';
+    }).join("");
+  }
+
+  function applyOne(id, value) {
+    var c = (data.settings.categories || []).filter(function (x) { return x.id === id; })[0];
+    if (!c) return;
+    c.target = Math.max(0, Math.round(num(value, 0) * 100) / 100);
+    if (c.group !== "goal") c.group = "goal";
+    save();
+  }
+
   /* ---------- actions ---------- */
   function saveSettings() {
     var v = function (k) { return mount.querySelector('[data-key="' + k + '"]'); };
@@ -486,6 +621,9 @@
     if (!b) return;
     var a = b.dataset.action;
     if (a === "tab") { tab = b.dataset.tab; render(); }
+    else if (a === "apply-one") { applyOne(b.dataset.id, $("#vgb-f-set_" + b.dataset.id).value); render(); }
+    else if (a === "apply-all") { suggestAllocation(month).rows.forEach(function (r) { applyOne(r.id, r.suggest); }); render(); }
+    else if (a === "reset-suggest") { render(); }
     else if (a === "prev") { month = shift(month, -1); render(); }
     else if (a === "next") { month = shift(month, 1); render(); }
     else if (a === "open-month") { month = b.dataset.ym; tab = "plan"; render(); }

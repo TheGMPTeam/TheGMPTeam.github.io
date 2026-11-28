@@ -11,7 +11,7 @@ CSSV="165"; JSV="140"; CHV="131"
 # App assets served by a single page (demo.html): a separate version pin so the app can be
 # cache-busted without re-bussing the shared site.css/site.js pins. {{ASV}} in a page source
 # is replaced with ASV; pages without the token are untouched.
-ASV="3"; ASSETS=["budget-app.js","budget-app.css"]
+ASV="6"; ASSETS=["budget-charts.js","budget-app.js","budget-app.css"]
 
 cfg=json.load(open("_build/config.json"))
 head=open("_partials/head.html").read()
@@ -30,6 +30,8 @@ os.makedirs(OUT,exist_ok=True)
 for p in PAGES:
     t=open("_pages/"+p).read()
     t=t.replace("{{HEAD}}",r_head(p))
+    # Optional page-scoped partials: {{NAME_INTRO}} -> _partials/<name>-intro.html if present.
+    t=t.replace("{{PLANNER_INTRO}}", open("_partials/demo-planner-intro.html").read() if os.path.exists("_partials/demo-planner-intro.html") else "")
     t=t.replace("{{ASV}}",ASV)
     assert "{{" not in t, f"unsubstituted token in {p}"
     open(OUT+"/"+p,"w").write(t)

@@ -1,5 +1,5 @@
 /* Budget Planner demo - every rule scoped under #vgdemo so it cannot touch the site chrome. */
-#vgdemo{--vgb-pos:#3fe0a0;--vgb-neg:#ff5d5d;--vgb-gold:#ffb347;--vgb-line:var(--line,rgba(0,217,255,.22));--vgb-dim:var(--muted,#7d90a8);--vgb-text:var(--text,#eaf2ff);--vgb-panel:var(--panel,rgba(255,255,255,.045));--vgb-card:linear-gradient(165deg,rgba(11,18,32,.94),rgba(6,10,16,.88))}
+#vgdemo{--vgb-ink:#07101c;--vgb-pos:#3fe0a0;--vgb-neg:#ff5d5d;--vgb-gold:#ffb347;--vgb-line:var(--line,rgba(0,217,255,.22));--vgb-dim:var(--muted,#7d90a8);--vgb-text:var(--text,#eaf2ff);--vgb-panel:var(--panel,rgba(255,255,255,.045));--vgb-card:linear-gradient(165deg,rgba(11,18,32,.94),rgba(6,10,16,.88))}
 #vgdemo{color:var(--vgb-text);font-size:15px}
 #vgdemo .vgb-head{background:var(--vgb-panel);border:1px solid var(--vgb-line);border-radius:14px;padding:14px 16px;margin:18px 0 14px;box-shadow:0 0 30px rgba(0,217,255,.10)}
 #vgdemo .vgb-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -9,11 +9,11 @@
 #vgdemo .vgb-plans label{font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:var(--vgb-dim)}
 #vgdemo .vgb-monthnav{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px}
 #vgdemo .vgb-monthnav b{font-family:'JetBrains Mono',monospace;color:var(--cyan,#00d9ff);letter-spacing:.06em}
-#vgdemo .vgb-tabs{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+#vgdemo .vgb-tabs{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap;max-width:100%;box-sizing:border-box}
 #vgdemo button,#vgdemo input,#vgdemo select{font:inherit;color:var(--vgb-text);background:rgba(4,10,22,.85);border:1px solid var(--vgb-line);border-radius:10px;padding:9px 12px;min-height:44px}
 #vgdemo button{cursor:pointer;letter-spacing:.04em}
 #vgdemo button:hover{border-color:var(--cyan,#00d9ff)}
-#vgdemo .vgb-tabs button{flex:1 1 120px}
+#vgdemo .vgb-tabs button{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #vgdemo .vgb-tabs button.on{background:rgba(0,217,255,.16);border-color:var(--cyan,#00d9ff);color:#fff}
 #vgdemo .vgb-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
 #vgdemo .vgb-kpi{border:1px solid var(--vgb-line);border-radius:12px;padding:12px;background:var(--vgb-card)}
@@ -58,3 +58,34 @@
   #vgdemo .vgb-monthnav{flex-wrap:wrap}
   #vgdemo .vgb-monthnav b{order:-1;width:100%;text-align:center}
 }
+
+/* ---------- planner + charts: everything scales inside its own area ---------- */
+#vgdemo .vgb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px;margin:12px 0}
+#vgdemo .vgb-chart{width:100%;max-width:100%;overflow:hidden;margin:10px 0}
+#vgdemo .vgb-chart svg,#vgdemo .vgb-chart img{display:block;width:100%;max-width:100%;height:auto}
+#vgdemo .vgb-area{min-width:0;overflow:hidden;background:rgba(4,10,22,.7);border:1px solid var(--vgb-line);border-radius:12px;padding:12px}
+#vgdemo .vgb-area-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+#vgdemo .vgb-area-top b{font-size:.9rem;overflow-wrap:anywhere}
+#vgdemo .vgb-area-figure{display:flex;align-items:baseline;gap:8px;margin:10px 0 2px}
+#vgdemo .vgb-area-figure label{font-size:.6rem;letter-spacing:.14em;text-transform:uppercase;color:var(--vgb-dim)}
+#vgdemo .vgb-area-figure b{font-size:clamp(1rem,2.4vw,1.3rem);font-variant-numeric:tabular-nums}
+#vgdemo .vgb-legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#vgdemo .vgb-lg{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;color:var(--vgb-dim);min-width:0;overflow-wrap:anywhere}
+#vgdemo .vgb-lg i{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
+#vgdemo .vgb-lg b{color:var(--vgb-text);font-variant-numeric:tabular-nums}
+#vgdemo .vgb-area input,#vgdemo .vgb-area button,#vgdemo .vgb-inline input,#vgdemo .vgb-inline button,#vgdemo .vgb-inline select,#vgdemo .vgb-field input,#vgdemo .vgb-field select,#vgdemo .vgb-plans input,#vgdemo .vgb-plans select{min-width:0;max-width:100%;width:auto;flex:1 1 140px}
+#vgdemo .vgb-inline{min-width:0}
+#vgdemo .vgb-row span,#vgdemo .vgb-row b,#vgdemo .vgb-card p{overflow-wrap:anywhere;min-width:0}
+#vgdemo .vgb-card,#vgdemo .vgb-head{min-width:0;max-width:100%}
+#vgdemo .vgb-wizbox input,#vgdemo .vgb-wizbox select{width:100%;min-width:0}
+#vgdemo .vgb-bar{max-width:100%}
+/* Scale headings and readouts with the viewport instead of overflowing their column. */
+#vgdemo .vgb-title b{font-size:clamp(.86rem,2.2vw,1.05rem)}
+#vgdemo .vgb-card h3{font-size:clamp(.72rem,1.6vw,.85rem)}
+#vgdemo .vgb-kpi b{font-size:clamp(.95rem,2.2vw,1.2rem)}
+#vgdemo .vgb-tabs button{font-size:clamp(.68rem,1.4vw,.8rem);letter-spacing:.1em;padding:9px 10px}
+#vgdemo .vgb-monthnav b{font-size:clamp(.8rem,1.8vw,.95rem)}
+#vgdemo .vgb-wizbox{width:min(640px,100%)}
+#vgdemo .vgb-main{max-width:100%}
+@media(max-width:900px){#vgdemo .vgb-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){#vgdemo .vgb-grid{grid-template-columns:1fr}#vgdemo .vgb-tabs button{flex:1 1 45%}#vgdemo{font-size:14px}}
