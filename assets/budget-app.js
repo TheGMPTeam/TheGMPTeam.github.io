@@ -109,7 +109,7 @@
   var active = localStorage.getItem(AKEY) || names[0] || "My plan";
   if (!all.profiles[active]) { all.profiles[active] = null; }
   var data = all.profiles[active] || blankData();
-  if (!data.settings || !data.settings.categories || !data.settings.categories.length) blankData();
+  if (!data.settings || !data.settings.categories || !data.settings.categories.length) data = blankData();
   data.months = data.months || {};
   var month = thisYM(), tab = "plan";
 
@@ -375,6 +375,7 @@
   var step = 0, wizDraft = {};
   function wizOpen() { step = 0; wizDraft = {}; $("#vgb-wiz").hidden = false; wizDraw(); }
   function wizDraw() {
+    wizApply();
     var titles = ["Bills", "Income", "Odd jobs", "Spending goals", "Review"];
     $("#vgb-wiztitle").textContent = "Setup: " + titles[step];
     $("#vgb-wizstep").textContent = "Step " + (step + 1) + " of 5";
@@ -419,7 +420,10 @@
       wizDraft[i.dataset.key] = i.type === "number" ? num(i.value, 0) : i.value;
     });
   }
-  function wizSave() {
+  /* Apply the wizard draft into the plan settings. Runs on EVERY step change,
+     not only at the end: what you already typed is real data, so the Review
+     step shows the numbers you entered and a closed tab keeps them. */
+  function wizApply() {
     wizGrab();
     (data.settings.categories || []).forEach(function (c) {
       var k = "wz_" + c.id + "_amount";
@@ -441,6 +445,9 @@
     });
     var gl = wizDraft["wz_gig_label"], ga = wizDraft["wz_gig_amount"];
     if (gl !== undefined && String(gl).trim()) data.settings.gig_templates[0] = { label: gl, amount: num(ga, 0), cadence: "weekly" };
+  }
+  function wizFinish() {
+    wizApply();
     data.settings.setup_done = true;
     save();
     $("#vgb-wiz").hidden = true;
@@ -523,10 +530,10 @@
         blankData(); all = loadAll(); all.profiles[active] = data; save(); wizOpen(); render();
       }
     }
-    else if (a === "wiz-back") { if (step > 0) { wizGrab(); step--; wizDraw(); } }
+    else if (a === "wiz-back") { if (step > 0) { wizApply(); save(); step--; wizDraw(); } }
     else if (a === "wiz-next") {
-      if (step < 4) { wizGrab(); step++; wizDraw(); }
-      else wizSave();
+      if (step < 4) { wizApply(); save(); step++; wizDraw(); }
+      else wizFinish();
     }
   });
 
@@ -537,7 +544,7 @@
         all = loadAll();
         active = ev.target.value;
         data = all.profiles[active] || blankData();
-        if (!data.settings || !data.settings.categories || !data.settings.categories.length) blankData();
+        if (!data.settings || !data.settings.categories || !data.settings.categories.length) data = blankData();
         data.months = data.months || {};
         all.profiles[active] = data;
         save();
