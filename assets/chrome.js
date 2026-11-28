@@ -15,6 +15,7 @@
     ["games.html", "GAMES", "/games.html"],
     ["status.html", "STATUS", "/status.html"],
     ["system.html", "SYSTEM", "/system.html"],
+    ["demo.html", "DEMO", "/demo.html"],
     ["videos.html", "VIDEOS", "/videos.html"],
     ["outtakes.html", "OUTTAKES", "/outtakes.html"],
     ["schematic.html", "SCHEMATIC", "/schematic.html"]

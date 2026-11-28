@@ -98,5 +98,16 @@
   "head": true,
   "nav": true,
   "footer": true
+ },
+ "demo.html": {
+  "title": "Budget Planner Demo - TheGMPTeam Studios",
+  "desc": "Monthly budget planner that runs entirely in your browser: set income once and it applies to every month. Bills, fixed costs, spending goals and weekly allowances - all data stays on your own device.",
+  "active": "/demo.html",
+  "credit": false,
+  "extra_head": "",
+  "logomark": "",
+  "head": true,
+  "nav": true,
+  "footer": true
  }
 }
