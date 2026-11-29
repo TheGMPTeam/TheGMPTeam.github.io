@@ -1,25 +1,25 @@
 {
- "updated": "2026-11-29T00:29:27Z",
+ "updated": "2026-11-29T00:44:35Z",
  "host": "server",
  "os": "Ubuntu LTS",
- "uptime_s": 114716,
+ "uptime_s": 115624,
  "cpu": {
   "cores": 24,
-  "load1": "0.21",
-  "load5": "0.23",
-  "usage_pct": 0.4
+  "load1": "6.60",
+  "load5": "6.49",
+  "usage_pct": 49.8
  },
  "memory": {
   "total_mb": 124359,
-  "used_mb": 86498,
-  "pct": 69.6
+  "used_mb": 86388,
+  "pct": 69.5
  },
  "disks": [
   {
    "mount": "/",
    "total_gb": 1876,
-   "used_gb": 1687,
-   "pct": 89.9
+   "used_gb": 1688,
+   "pct": 90.0
   }
  ],
  "gpus": [
@@ -28,16 +28,16 @@
    "util_pct": 0,
    "vram_used_mb": 183,
    "vram_total_mb": 12288,
-   "temp_c": 32,
-   "fan_pct": 35
+   "temp_c": 35,
+   "fan_pct": 34
   },
   {
    "name": "RTX 5060 Ti",
-   "util_pct": 0,
+   "util_pct": 100,
    "vram_used_mb": 15071,
    "vram_total_mb": 16311,
-   "temp_c": 32,
-   "fan_pct": 36
+   "temp_c": 56,
+   "fan_pct": 47
   }
  ],
  "containers": [
