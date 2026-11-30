@@ -1,17 +1,17 @@
 {
- "updated": "2026-11-30T10:14:22Z",
+ "updated": "2026-11-30T10:29:23Z",
  "host": "server",
  "os": "Ubuntu LTS",
- "uptime_s": 13502,
+ "uptime_s": 14404,
  "cpu": {
   "cores": 24,
-  "load1": "0.08",
-  "load5": "0.13",
-  "usage_pct": 0.3
+  "load1": "0.14",
+  "load5": "0.14",
+  "usage_pct": 1.1
  },
  "memory": {
   "total_mb": 124362,
-  "used_mb": 9759,
+  "used_mb": 9722,
   "pct": 7.8
  },
  "disks": [
