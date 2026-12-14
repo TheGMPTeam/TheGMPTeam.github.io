@@ -1,720 +1,746 @@
-/* Budget Planner demo - client only. All data lives in this browser's localStorage.
-   No fetch, no framework, no external dependencies. All markup is rendered inside #vgdemo. */
+/* Budget Planner v2 - UI. Requires budget-core.js (window.__vgeCore) and optionally
+   budget-charts.js (window.vgBudgetCharts). Browser-only; storage keys:
+   vgbudget_demo_v2 (+ _bak/_corrupt), reads vgbudget_demo_v1 for migration. */
 (function () {
-  var mount = document.getElementById("vgdemo");
-  if (!mount) return;
-
-  var SKEY = "vgbudget_demo_v1", AKEY = "vgbudget_demo_active";
-  var CUR = "$";
-  var CAD = ["weekly", "bi-weekly", "monthly", "every 2 months", "every 3 months", "every 6 months", "yearly"];
-  var WORD_CYCLE = { "weekly": 1, "bi-weekly": 1, "monthly": 1, "every 2 months": 2, "every 3 months": 3, "every 6 months": 6, "yearly": 12 };
-  var CYCLE_WORDS = { 1: "monthly", 2: "every 2 months", 3: "every 3 months", 6: "every 6 months", 12: "yearly" };
-  var GROUPS = ["bill", "fixed", "goal"];
+  "use strict";
+  var X = window.__vgeCore;
+  if (!X) return;
+  var M = X.M, C = X.C, K = X.K, CAP = X.CAP;
+  var V1KEY = "vgbudget_demo_v1", STORE = "vgbudget_demo_v2", AKEY = "vgbudget_demo_active",
+      BAK = "vgbudget_demo_v2_bak", CORRUPT = "vgbudget_demo_v2_corrupt";
 
   function esc(s) {
-    return String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
-  function money(n) {
-    var v = Number(n || 0);
-    return CUR + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  function num(v, d) { var x = Number(v); return isFinite(x) ? x : (d || 0); }
-  function uid() { return Math.random().toString(36).slice(2, 14); }
-  function thisYM() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
-  function idx(ym) { var p = ym.split("-"); return parseInt(p[0], 10) * 12 + parseInt(p[1], 10) - 1; }
-  function shift(ym, n) { var q = idx(ym) + n; return String(Math.floor(q / 12)).padStart(4, "0") + "-" + String((q % 12) + 1).padStart(2, "0"); }
-  function labelOf(ym) {
-    var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    return names[parseInt(ym.slice(5), 10) - 1] + " " + ym.slice(0, 4);
-  }
-  function daysIn(ym) { var y = +ym.slice(0, 4), m = +ym.slice(5); return new Date(y, m, 0).getDate(); }
-  function weeksOf(ym) { return Math.ceil(daysIn(ym) / 7); }
-  function weekRange(ym, n) { return [1 + (n - 1) * 7, Math.min(n * 7, daysIn(ym))]; }
-  function cycleApplies(anchor, ym, every) { return (idx(ym) - idx(anchor || ym)) % (every || 1) === 0; }
-  function everyOf(c) {
-    var w = WORD_CYCLE[c.cadence];
-    var e = [1, 2, 3, 6, 12].indexOf(c.every) >= 0 ? c.every : null;
-    if (c.group === "fixed") return e !== null ? e : (w || 1);
-    if (w) return w;
-    return e || 1;
-  }
-  function occurrences(ym, c) {
-    var e = everyOf(c);
-    if (e > 1) return cycleApplies(c.anchor || data.settings.start_month, ym, e) ? [1] : [];
-    if (c.cadence === "weekly" || c.cadence === "bi-weekly") {
-      var due = Math.min(Math.max(+c.due_day || 1, 1), 7), step = c.cadence === "weekly" ? 7 : 14, out = [];
-      for (var d = due; d <= daysIn(ym); d += step) out.push(d);
-      return out;
-    }
-    return [1];
-  }
+  function todayIso() { return C.iso(new Date()); }
 
-  var CATS = [
-    ["rent", "Rent", "bill", "monthly", 1], ["electric", "Electric", "bill", "monthly", 1],
-    ["gas", "Gas (utility)", "bill", "monthly", 1], ["water", "Water", "bill", "monthly", 1],
-    ["internet", "Internet", "bill", "monthly", 1], ["phone", "Phone", "bill", "monthly", 1],
-    ["insurance", "Insurance", "fixed", "every 6 months", 6], ["repairs", "Vehicle repairs", "fixed", "every 3 months", 3],
-    ["gas_fillups", "Fuel", "goal", "monthly", 1], ["household", "Household items", "goal", "monthly", 1],
-    ["groceries", "Groceries", "goal", "monthly", 1], ["entertainment", "Entertainment", "goal", "monthly", 1],
-    ["eating_out", "Out to eat", "goal", "monthly", 1]
-  ];
-  function defaultCategories() {
-    return CATS.map(function (c) {
-      var goal = c[2] === "goal";
-      return {
-        id: c[0], label: c[1], group: c[2], cadence: c[3], every: c[4],
-        amount: 0, due_day: 1, target: c[0] === "groceries" ? 900 : 0, weight: 1,
-        weekly_split: goal, enabled: true,
-        anchor: data && data.settings ? data.settings.start_month : thisYM()
-      };
-    });
+  var saveError = null, migratedNote = null;
+  function saveStoreObj(obj) {
+    try { localStorage.setItem(STORE, JSON.stringify(obj)); localStorage.setItem(AKEY, obj.active); saveError = null; }
+    catch (e) { saveError = "SAVE FAILED - YOUR CHANGES ARE NOT SAVED (STORAGE FULL OR BLOCKED)"; }
   }
-  function blankData() {
-    data = { settings: {} };
-    var s = {
-      currency: "$", savings_percent: 10, start_month: thisYM(), setup_done: false,
-      income: [
-        { slot: 1, label: "Primary income", amount: 0, day: 1 },
-        { slot: 2, label: "Second income", amount: 0, day: 1 },
-        { slot: 3, label: "Third income", amount: 0, day: 1 }
-      ],
-      gig_templates: [{ label: "Lyft driving", amount: 0, cadence: "weekly" }, { label: "Other work", amount: 0, cadence: "monthly" }],
-      categories: []
-    };
-    data.settings = s;
-    s.categories = defaultCategories();
-    data.months = {};
-    return data;
-  }
-
-  /* ---------- storage: one record per named plan, all in this browser ---------- */
-  function loadAll() {
+  function loadStore() {
     var raw = null;
-    try { raw = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) { raw = null; }
-    if (!raw || typeof raw !== "object" || !raw.profiles) raw = { profiles: {} };
-    return raw;
-  }
-  function save() {
-    var all = loadAll();
-    all.profiles[active] = data;
-    try {
-      localStorage.setItem(SKEY, JSON.stringify(all));
-      localStorage.setItem(AKEY, active);
-    } catch (e) { /* storage full or blocked - app keeps working in memory */ }
-  }
-  var all = loadAll();
-  var names = Object.keys(all.profiles);
-  var active = localStorage.getItem(AKEY) || names[0] || "My plan";
-  if (!all.profiles[active]) { all.profiles[active] = null; }
-  var data = all.profiles[active] || blankData();
-  if (!data.settings || !data.settings.categories || !data.settings.categories.length) data = blankData();
-  data.months = data.months || {};
-  var month = thisYM(), tab = "plan";
-
-  function monthData(ym) {
-    if (!data.months[ym]) data.months[ym] = { gigs: [], cats: {} };
-    var m = data.months[ym];
-    m.gigs = m.gigs || []; m.cats = m.cats || {};
-    return m;
-  }
-  function catState(ym, id) {
-    var m = monthData(ym);
-    if (!m.cats[id]) m.cats[id] = { paid: false, occ_paid: [], entries: [] };
-    var c = m.cats[id];
-    c.entries = c.entries || []; c.occ_paid = c.occ_paid || [];
-    return c;
-  }
-  function cats(group) {
-    return (data.settings.categories || []).filter(function (c) {
-      return c.enabled !== false && (!group || c.group === group);
-    });
-  }
-
-  /* ---------- the maths: recurring income applies to every month ---------- */
-  function recurringTotal() {
-    return (data.settings.income || []).reduce(function (s, r) { return s + num(r.amount); }, 0);
-  }
-  function compute(ym) {
-    var m = monthData(ym), anchor = data.settings.start_month;
-    var recurring = recurringTotal(), gigs = m.gigs || [];
-    var gigsTotal = gigs.reduce(function (s, g) { return s + num(g.amount); }, 0);
-    var income = recurring + gigsTotal;
-    var pct = num(data.settings.savings_percent, 0);
-    var savings = Math.round(income * pct) / 100;
-    var weeks = weeksOf(ym), bills = [], fixed = [], goals = [], ob = 0;
-    cats("bill").forEach(function (c) {
-      var occ = occurrences(ym, c), st = catState(ym, c.id);
-      var paidCount = occ.length > 1 ? st.occ_paid.filter(Boolean).length : (st.paid ? 1 : 0);
-      var unpaid = occ.length > 0 ? Math.round(c.amount * (occ.length - paidCount) * 100) / 100 : 0;
-      ob += unpaid;
-      bills.push({ id: c.id, label: c.label, cadence: c.cadence, amount: c.amount, occurrences: occ.length,
-        paid_count: paidCount, unpaid: unpaid, paid: paidCount >= occ.length && occ.length > 0,
-        occ_days: occ, occ_paid: st.occ_paid, whole_paid: !!st.paid, entries: st.entries });
-    });
-    cats("fixed").forEach(function (c) {
-      var due = cycleApplies(anchor, ym, everyOf(c)), st = catState(ym, c.id);
-      fixed.push({ id: c.id, label: c.label, cadence: CYCLE_WORDS[everyOf(c)] || c.cadence, due: due,
-        amount: due ? c.amount : 0, entries: st.entries });
-      if (due) ob += Math.round(c.amount * 100) / 100;
-    });
-    cats("goal").forEach(function (c) {
-      var target = num(c.target || c.amount, 0);
-      if (target <= 0) return;
-      var st = catState(ym, c.id), spent = 0;
-      st.entries.forEach(function (e) { spent += num(e.amount); });
-      spent = Math.round(spent * 100) / 100;
-      var wrows = [];
-      if (c.weekly_split) {
-        var per = Math.floor((target / weeks) * 100) / 100;
-        for (var n = 1; n <= weeks; n++) {
-          var rng = weekRange(ym, n), ws = 0;
-          st.entries.forEach(function (e) {
-            var d = parseInt(String(e.date || "").slice(8), 10);
-            if (e.date && e.date.slice(0, 7) === ym && d >= rng[0] && d <= rng[1]) ws += num(e.amount);
-          });
-          ws = Math.round(ws * 100) / 100;
-          wrows.push({ n: n, allowance: per, spent: ws, left: Math.round((per - ws) * 100) / 100 });
-        }
-      }
-      var wtotal = wrows.reduce(function (s, w) { return s + w.allowance; }, 0);
-      goals.push({ id: c.id, label: c.label, target: target, budget: c.weekly_split ? Math.round(wtotal * 100) / 100 : target,
-        spent: spent, left: Math.round(((c.weekly_split ? wtotal : target) - spent) * 100) / 100,
-        weekly: c.weekly_split, weeks: wrows, entries: st.entries });
-    });
-    var gt = goals.reduce(function (s, g) { return s + g.budget; }, 0);
-    var available = Math.round((income - ob - savings) * 100) / 100;
-    return {
-      ym: ym, label: labelOf(ym), weeks: weeks, income: income, recurring: recurring, gigs: gigs, gigsTotal: gigsTotal,
-      bills: bills, fixed: fixed, ob: Math.round(ob * 100) / 100, savings: savings, percent: pct,
-      goals: goals, gt: Math.round(gt * 100) / 100, available: available,
-      unallocated: Math.round((available - gt) * 100) / 100,
-      shortfall: Math.max(0, Math.round(-available * 100) / 100),
-      weekAllowance: goals.reduce(function (s, g) { return s + (g.weeks || []).reduce(function (a, w) { return a + w.allowance; }, 0); }, 0)
-    };
-  }
-
-  /* ---------- UI ---------- */
-  CUR = data.settings.currency || "$";
-  mount.innerHTML = [
-    '<div class="vgb-head">',
-    '<div class="vgb-title"><b>BUDGET PLANNER</b><span class="vgb-tag">BROWSER-SAVED DEMO</span></div>',
-    '<div class="vgb-plans"><label for="vgb-plan">Plan</label><select id="vgb-plan"></select>',
-    '<input id="vgb-newplan" placeholder="New plan name" aria-label="New plan name">',
-    '<button data-action="newplan">Start plan</button></div>',
-    '<div class="vgb-monthnav"><button data-action="prev">Previous</button><b id="vgb-month"></b><button data-action="next">Next</button></div>',
-    '<nav class="vgb-tabs"><button data-action="tab" data-tab="plan" class="on">PLAN</button>',
-    '<button data-action="tab" data-tab="month">MONTH</button>',
-    '<button data-action="tab" data-tab="settings">SETTINGS</button>',
-    '<button data-action="tab" data-tab="history">HISTORY</button>',
-    '<button data-action="tab" data-tab="planner">PLANNER</button></nav>',
-    '</div>',
-    '<main class="vgb-main">',
-    '<section id="vgb-plan-sec"><div class="vgb-kpis" id="vgb-kpis"></div><div id="vgb-warn"></div>',
-    '<div class="vgb-chart" id="vgb-planchart"></div><div class="vgb-legend" id="vgb-planlegend"></div>',
-    '<div class="vgb-cols"><article class="vgb-card"><h3>Income (set once, every month)</h3><div id="vgb-income"></div>',
-    '<h3 class="vgb-sub">Bills due this month</h3><div id="vgb-bills"></div></article>',
-    '<article class="vgb-card"><h3>Spending goals</h3><div id="vgb-goals"></div>',
-    '<h3 class="vgb-sub">Weekly allowance</h3><div class="vgb-weeks" id="vgb-weeks"></div>',
-    '<div class="vgb-row"><span>Savings slice (' + esc(data.settings.savings_percent) + '%)</span><b class="gold" id="vgb-sav"></b></div></article></div></section>',
-    '<section id="vgb-month-sec" hidden><div class="vgb-kpis" id="vgb-mtotals"></div>',
-    '<article class="vgb-card"><h3>Recurring income</h3><div id="vgb-mincome"></div><p class="vgb-dim">Edit recurring income in SETTINGS. It applies to every month automatically.</p></article>',
-    '<article class="vgb-card"><h3>Odd jobs this month</h3><div id="vgb-gigs"></div>',
-    '<div class="vgb-inline"><input id="vgb-gig-label" placeholder="Job label"><input id="vgb-gig-amount" type="number" min="0" step="0.01" placeholder="Amount">',
-    '<input id="vgb-gig-day" type="number" min="1" max="31" value="1" placeholder="Day"><button data-action="add-gig">Add job</button></div></article>',
-    '<article class="vgb-card"><h3>Bills and spending status</h3><div id="vgb-status"></div>',
-    '<h3 class="vgb-sub">Add a spend</h3><div class="vgb-inline"><select id="vgb-entry-cat"></select>',
-    '<input id="vgb-entry-amount" type="number" min="0" step="0.01" placeholder="Amount">',
-    '<input id="vgb-entry-date" placeholder="YYYY-MM-DD"><input id="vgb-entry-note" placeholder="Note">',
-    '<button data-action="add-entry">Add spend</button></div></article></section>',
-    '<section id="vgb-settings-sec" hidden><article class="vgb-card"><h3>Recurring income - used for every month</h3><div id="vgb-income-edit"></div></article>',
-    '<article class="vgb-card"><h3>Plan settings</h3><div id="vgb-settings"></div>',
-    '<div class="vgb-inline"><button data-action="save-settings">Save settings</button><button data-action="run-setup">Run setup again</button>',
-    '<button data-action="delete-month">Delete this month</button><button data-action="reset-plan">Reset this plan</button></div>',
-    '<p id="vgb-setnote" class="vgb-dim"></p></article>',
-    '<article class="vgb-card"><h3>Categories</h3><div id="vgb-cats"></div></article></section>',
-    '<section id="vgb-history-sec" hidden><article class="vgb-card"><h3>Month history</h3><div id="vgb-history"></div>',
-    '<h3 class="vgb-sub">Twelve-month view</h3><div class="vgb-chart" id="vgb-trend"></div></article></section>',
-    '<section id="vgb-planner-sec" hidden>',
-    '<article class="vgb-card"><h3>Where the month goes</h3><div class="vgb-chart" id="vgb-waterfall"></div>',
-    '<div class="vgb-legend" id="vgb-legend"></div></article>',
-    '<article class="vgb-card"><h3>Suggested budget for each area</h3>',
-    '<p class="vgb-dim">Income minus the bills due this month, minus the savings slice. That is the money the areas below can be funded from - suggestions come from your own numbers, never from a template.</p>',
-    '<div id="vgb-plan-note"></div><div class="vgb-grid" id="vgb-planner"></div>',
-    '<div class="vgb-inline"><button data-action="apply-all">Apply all suggestions</button>',
-    '<button data-action="reset-suggest">Restore suggestions</button></div></article>',
-    '<article class="vgb-card"><h3>Next twelve months</h3><div class="vgb-chart" id="vgb-forecast"></div>',
-    '<p class="vgb-dim">Same recurring income and the same recurring bills, projected forward. Months you have not opened yet show the plan, not your spending.</p></article>',
-    '</section>',
-    '</main>',
-    '<div class="vgb-wizard" id="vgb-wiz" hidden><div class="vgb-wizbox"><h3 id="vgb-wiztitle">Setup</h3>',
-    '<div id="vgb-wizbody"></div><div class="vgb-wizfoot"><button data-action="wiz-back">Back</button>',
-    '<span id="vgb-wizstep"></span><button data-action="wiz-next">Continue</button></div></div></div>'
-  ].join("");
-
-  var $ = function (s) { return mount.querySelector(s); };
-  function field(label, key, value, type) {
-    return '<div class="vgb-field"><label for="vgb-f-' + esc(key) + '">' + esc(label) + '</label>' +
-      '<input id="vgb-f-' + esc(key) + '" data-key="' + esc(key) + '" type="' + (type || "text") + '" value="' + esc(value) + '"></div>';
-  }
-  function selectField(label, key, value, options) {
-    var list = options.slice();
-    if (list.indexOf(value) < 0) list.unshift(value);
-    return '<div class="vgb-field"><label for="vgb-f-' + esc(key) + '">' + esc(label) + '</label><select id="vgb-f-' + esc(key) + '" data-key="' + esc(key) + '">' +
-      list.map(function (o) { return '<option value="' + esc(o) + '"' + (o === value ? " selected" : "") + ">" + esc(o) + "</option>"; }).join("") +
-      "</select></div>";
-  }
-  function checkRow(label, key, on) {
-    return '<label class="vgb-check"><input type="checkbox" data-key="' + esc(key) + '"' + (on ? " checked" : "") + ">" + esc(label) + "</label>";
-  }
-  function entries(list) {
-    if (!list || !list.length) return "";
-    return '<div class="vgb-entries">' + list.map(function (e) {
-      return '<div class="vgb-row"><span>' + money(e.amount) + " " + esc(e.note || "") + '</span>' +
-        '<span class="vgb-right"><small class="vgb-dim">' + esc(e.date || "") + "</small>" +
-        '<button data-action="del-entry" data-id="' + esc(e.id || "") + '" data-cat="' + esc(e.cat || "") + '">x</button></span></div>';
-    }).join("") + "</div>";
-  }
-
-  function paintPlans() {
-    var opts = Object.keys(all.profiles).map(function (n) {
-      return '<option value="' + esc(n) + '"' + (n === active ? " selected" : "") + ">" + esc(n) + "</option>";
-    }).join("");
-    if (Object.keys(all.profiles).indexOf(active) < 0) opts = '<option value="' + esc(active) + '" selected>' + esc(active) + "</option>" + opts;
-    $("#vgb-plan").innerHTML = opts;
-  }
-
-  function kpis(el, rows) {
-    el.innerHTML = rows.map(function (r) {
-      return '<div class="vgb-kpi"><label>' + esc(r[0]) + '</label><b class="' + (r[2] || "") + '">' + money(r[1]) + "</b></div>";
-    }).join("");
-  }
-  function pill(on, txt) { return '<span class="vgb-pill ' + (on ? "paid" : "unpaid") + '">' + esc(txt) + "</span>"; }
-
-  function render() {
-    CUR = data.settings.currency || "$";
-    var p = compute(month);
-    paintPlans();
-    $("#vgb-month").textContent = p.label;
-    mount.querySelectorAll(".vgb-tabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
-    mount.querySelectorAll("main > section").forEach(function (s) { s.hidden = s.id !== "vgb-" + tab + "-sec"; });
-
-    kpis($("#vgb-kpis"), [["Money in", p.income, "pos"], ["Bills due", p.ob, "neg"], ["Savings slice", p.savings, "gold"], ["Left to spend", p.available, p.available < 0 ? "neg" : "pos"]]);
-    $("#vgb-warn").innerHTML = p.shortfall > 0 ? '<p class="vgb-warn">Shortfall: bills, savings and goals exceed income by ' + money(p.shortfall) + ".</p>" : "";
-    var inc = (data.settings.income || []).filter(function (r) { return num(r.amount) > 0; }).map(function (r) {
-      return { label: r.label, amount: r.amount, day: r.day };
-    }).concat(p.gigs.map(function (g) { return { label: g.label + " (odd job)", amount: g.amount, day: g.day }; }));
-    $("#vgb-income").innerHTML = inc.length ? inc.map(function (r) {
-      return '<div class="vgb-row"><span>' + esc(r.label) + ' <small class="vgb-dim">day ' + esc(r.day || 1) + "</small></span><b class=\"pos\">" + money(r.amount) + "</b></div>";
-    }).join("") : '<p class="vgb-dim">No income set yet - add it in SETTINGS and it will apply to every month.</p>';
-    $("#vgb-bills").innerHTML = p.bills.map(function (b) {
-      return '<div class="vgb-row"><span>' + esc(b.label) + ' <small class="vgb-dim">' + esc(b.cadence) + (b.occurrences ? " / " + b.occurrences + " due" : " / not due") + "</small></span><b>" + money(b.amount) + "</b>" +
-        (b.occurrences ? pill(b.paid, b.paid_count + " of " + b.occurrences + " paid") : "") + "</div>";
-    }).join("") + p.fixed.map(function (f) {
-      return '<div class="vgb-row"><span>' + esc(f.label) + ' <small class="vgb-dim">' + esc(f.cadence) + (f.due ? " due this month" : " not this month") + "</small></span><b>" + money(f.amount) + "</b></div>";
-    }).join("");
-    $("#vgb-goals").innerHTML = p.goals.map(function (g) {
-      return '<div class="vgb-row"><div style="flex:1"><b>' + esc(g.label) + '</b><div class="vgb-bar"><i style="width:' +
-        Math.max(0, Math.min(100, g.budget ? g.spent / g.budget * 100 : 0)) + '%"></i></div></div><span class="vgb-right">' + money(g.spent) +
-        " / " + money(g.budget) + (g.weekly ? ' <small class="vgb-dim">week ' + money(g.weeks.length ? g.weeks[0].allowance : 0) + "</small>" : "") + "</span></div>";
-    }).join("") || '<p class="vgb-dim">No goals set. Add goal amounts in SETTINGS.</p>';
-    var weekRows = [];
-    p.goals.forEach(function (g) { (g.weeks || []).forEach(function (w) { weekRows[g.id] = weekRows[g.id] || []; weekRows[g.id].push(w); }); });
-    var strip = "";
-    for (var n = 1; n <= p.weeks; n++) {
-      var a = 0, s = 0;
-      Object.keys(weekRows).forEach(function (id) { var w = weekRows[id][n - 1]; if (w) { a += w.allowance; s += w.spent; } });
-      strip += '<div class="vgb-week"><b>Week ' + n + "</b>Plan " + money(a) + "<br>Spent " + money(s) + "<br>Left " + money(a - s) + "</div>";
+    try { raw = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { raw = null; }
+    if (raw === null && localStorage.getItem(STORE) !== null) {
+      try { localStorage.setItem(CORRUPT, localStorage.getItem(STORE)); } catch (e2) {}
+      try { localStorage.setItem(BAK, localStorage.getItem(STORE)); } catch (e3) {}
+      raw = null;
     }
-    $("#vgb-weeks").innerHTML = strip;
-    $("#vgb-sav").textContent = money(p.savings);
+    if (raw && raw.version === 2 && raw.plans) {
+      var names0 = Object.keys(raw.plans);
+      if (names0.length) { names0.forEach(function (n) { X.validDoc(raw.plans[n]); }); if (!raw.plans[raw.active]) raw.active = names0[0]; return raw; }
+    }
+    var v1raw = null;
+    try { v1raw = JSON.parse(localStorage.getItem(V1KEY) || "null"); } catch (e) { v1raw = null; }
+    var mig = v1raw ? X.migrateV1(v1raw, localStorage.getItem(AKEY)) : null;
+    if (mig) {
+      saveStoreObj(mig);
+      migratedNote = "YOUR PLAN WAS UPGRADED TO WEEKLY PLANNING. THE ORIGINAL DATA IS KEPT IN THIS BROWSER.";
+      return mig;
+    }
+    return { version: 2, plans: { "My plan": X.blankPlanDoc() }, active: "My plan" };
+  }
+  var store = loadStore();
+  function doc() { return store.plans[store.active]; }
+  function commit() { X.validDoc(doc()); saveStoreObj(store); }
+  function todayWk() { return C.wkey(C.parseISO(todayIso()), doc().week_start); }
 
-    kpis($("#vgb-mtotals"), [["Income", p.income], ["Owed", p.ob], ["Goal budgets", p.gt], ["Left to spend", p.available]]);
-    $("#vgb-mincome").innerHTML = (data.settings.income || []).map(function (r) {
-      return '<div class="vgb-row"><span>' + esc(r.label) + '</span><b>' + money(r.amount) + "</b></div>";
-    }).join("");
-    $("#vgb-gigs").innerHTML = p.gigs.length ? p.gigs.map(function (g) {
-      return '<div class="vgb-row"><span>' + esc(g.label) + ' <small class="vgb-dim">day ' + esc(g.day || 1) + "</small></span><b>" + money(g.amount) +
-        '</b><button data-action="del-gig" data-id="' + esc(g.id) + '">Delete</button></div>';
-    }).join("") : '<p class="vgb-dim">No odd jobs this month.</p>';
-    $("#vgb-status").innerHTML = p.bills.map(function (b) {
-      var occ = (b.occ_days || []).map(function (d, i) {
-        return checkRow("Occurrence " + (i + 1) + " (day " + d + ")", b.id + "_occ_" + (i + 1), !!b.occ_paid[i]);
-      }).join("");
-      return '<div class="vgb-row"><span>' + esc(b.label) + " " + money(b.amount) + ' <small class="vgb-dim">' + esc(b.cadence) + "</small></span>" +
-        pill(b.paid, b.paid_count + " of " + Math.max(1, b.occurrences) + " paid") + "</div>" +
-        (b.occurrences > 1 ? occ : checkRow("Whole bill paid", b.id + "_paid", b.whole_paid)) + entries(b.entries);
-    }).join("") + p.goals.map(function (g) {
-      return '<div class="vgb-row"><span>' + esc(g.label) + ": " + money(g.spent) + " spent / " + money(g.left) + " left</span>" +
-        (g.weekly ? '<span class="vgb-right">' + (g.weeks || []).map(function (w) { return "W" + w.n + " " + money(w.allowance) + " / " + money(w.spent); }).join("<br>") + "</span>" : "") +
-        "</div>" + entries(g.entries.map(function (e) { return Object.assign({}, e, { cat: g.id }); }));
-    }).join("");
-    $("#vgb-entry-cat").innerHTML = cats("goal").map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.label) + "</option>"; }).join("");
-    var today = thisYM();
-    $("#vgb-entry-date").value = month === today ? today + "-" + String(new Date().getDate()).padStart(2, "0") : month + "-01";
+  var tab = "week", curWk = "", curYm = "", wiz = null, appRoot = null;
+  function sym() { return doc().currency || "$"; }
+  function setWk(wk) { curWk = wk; curYm = wk.slice(0, 7); }
+  function ensureWeek(wk) { if (!doc().weeks[wk]) doc().weeks[wk] = { budgets: {}, actuals: [], income_received: [] }; return doc().weeks[wk]; }
 
-    $("#vgb-income-edit").innerHTML = (data.settings.income || []).map(function (r) {
-      return '<div class="vgb-card"><b>Income slot ' + esc(r.slot) + "</b>" +
-        field("Label", "inc_label_" + r.slot, r.label) +
-        '<div class="vgb-inline">' + field("Amount", "inc_amount_" + r.slot, r.amount, "number") +
-        field("Day received", "inc_day_" + r.slot, r.day || 1, "number") + "</div></div>";
-    }).join("");
-    CUR = data.settings.currency || "$";
-    $("#vgb-settings").innerHTML = '<div class="vgb-inline">' + field("Currency symbol", "currency", data.settings.currency, "text") +
-      field("Savings percent", "savings_percent", data.settings.savings_percent, "number") + "</div>" +
-      '<p class="vgb-dim">Recurring income above is applied to every month, including months created later. Odd jobs are one-off and only affect the month you add them in.</p>';
-    $("#vgb-cats").innerHTML = (data.settings.categories || []).map(function (c) {
-      return '<div class="vgb-card"><b>' + esc(c.label) + "</b>" + field("Label", "cat_label_" + c.id, c.label) +
-        '<div class="vgb-inline">' + selectField("Group", "cat_group_" + c.id, c.group, GROUPS) +
-        selectField("Cadence", "cat_cadence_" + c.id, c.cadence, CAD) + "</div>" +
-        '<div class="vgb-inline">' + field(c.group === "goal" ? "Monthly goal" : "Planned amount", "cat_amount_" + c.id, c.group === "goal" ? (c.target || c.amount || 0) : c.amount, "number") +
-        field("Due day (1-7 for weekly)", "cat_due_" + c.id, c.due_day || 1, "number") + "</div>" +
-        checkRow("Weekly split", "cat_split_" + c.id, !!c.weekly_split) + checkRow("Enabled", "cat_enabled_" + c.id, c.enabled !== false) + "</div>";
-    }).join("");
-    renderHistory();
-    renderPlanner();
-    renderCharts(month, p);
+  function chart() {
+    try {
+      var lib = window.vgBudgetCharts, fn = arguments[0];
+      if (!lib || typeof lib[fn] !== "function") return "";
+      var args = Array.prototype.slice.call(arguments, 1);
+      var s = lib[fn].apply(null, args);
+      return typeof s === "string" && s.indexOf("<svg") === 0 ? s : "";
+    } catch (e) { return ""; }
   }
 
-  function roundUp(v) { var n = Math.max(0, num(v, 0)); return n <= 0 ? 0 : Math.ceil(n / 10) * 10; }
+  /* auto-feed (T6): one pass per week, oldest first, up to current week */
+  function runAutoFeed() {
+    var d = doc(); if (!d.setup_done || d.savings_percent <= 0) return;
+    var ws = d.week_start, w = C.weekStart(C.parseISO(d.start_month + "-01"), ws), cur = C.parseISO(todayWk()), guard = 0;
+    if (!w) return;
+    while (w <= cur && guard < 260) {
+      var wk = C.iso(w); guard++; w = C.addDays(w, 7);
+      var wd = ensureWeek(wk);
+      if (wd.autofed) continue;
+      wd.autofed = true;
+      var ym = wk.slice(0, 7), tot = K.monthTotals(d, ym), wks = C.monthWeeks(ym, ws);
+      var idx = -1;
+      for (var i = 0; i < wks.length; i++) if (C.iso(wks[i]) === wk) idx = i;
+      if (idx < 0) continue;
+      var slice = M.splitC(tot.savingsC, wks.length)[idx] || 0;
+      if (slice <= 0) continue;
+      var left = slice;
+      var feedable = [];
+      d.goals.forEach(function (g) { if (g.auto_feed !== false) feedable.push({ o: g, kind: "goal" }); });
+      d.purchases.forEach(function (p) { if (p.auto_feed !== false && p.status === "saving") feedable.push({ o: p, kind: "purchase" }); });
+      var act = [];
+      feedable.forEach(function (f) {
+        var tgt = f.kind === "goal" ? f.o.target_c : f.o.est_cost_c;
+        var saved = f.kind === "goal" ? K.goalSaved(f.o) : K.purchaseSaved(f.o);
+        if (tgt - saved > 0) act.push({ f: f, rem: tgt - saved });
+      });
+      var ci = 0;
+      act.forEach(function (a) {
+        if (left <= 0) return;
+        var take = Math.min(left, a.rem, Math.ceil(left / (act.length - ci)));   /* round-robin: nobody starves */
+        if (take <= 0) return;
+        (a.f.o.events = a.f.o.events || []).push({ id: X.uid("ev"), amount_c: take, at: wk, note: "auto savings slice", src: "auto" });
+        left -= take; ci++;
+      });
+    }
+    commit();
+  }
 
+  function kpi(label, val, cls) {
+    return '<div class="vgb-kpi ' + cls + '"><span>' + esc(label) + "</span><b class=\"" + cls + "\">" + val + "</b></div>";
+  }
+
+  function shell(inner) {
+    var tabsHtml = ["week", "month", "goals", "plan", "history", "settings"].map(function (t) {
+      return '<button data-action="tab" data-tab="' + t + '"' + (t === tab ? ' class="on"' : "") + ">" + t.toUpperCase() + "</button>";
+    }).join("");
+    var period = tab === "week" ? C.label(curYm) + " . WEEK " + C.wkLabel(curWk) : C.label(curYm);
+    return '<div class="vgb-head"><div class="vgb-h1"><div class="vgb-title"><b>BUDGET PLANNER</b><span class="vgb-tag">v2 . BROWSER-SAVED</span></div>' +
+      '<label class="vgb-dim" for="vgb-plan">PLAN</label><select id="vgb-plan"><select-placeholder/></select>' +
+      '<div class="vgb-monthnav"><button data-action="prev">&#9664;</button><b>' + period + '</b><button data-action="next">&#9654;</button></div>' +
+      '<button data-action="today" class="vgb-btn ghost sm">TODAY</button></div>' +
+      '<nav class="vgb-tabs">' + tabsHtml + "</nav></div>" +
+      (saveError ? '<div class="vgb-warn red">' + saveError + "</div>" : "") +
+      (migratedNote ? '<div class="vgb-warn">' + migratedNote + ' <button data-action="dismiss-mig" class="vgb-btn ghost sm">DISMISS</button></div>' : "") +
+      inner;
+  }
+  function planOptions() {
+    return Object.keys(store.plans).map(function (n) {
+      return '<option' + (n === store.active ? " selected" : "") + ">" + esc(n) + "</option>";
+    }).join("");
+  }
+
+  /* ---------- WEEK ---------- */
+  function renderWeek() {
+    var d = doc(), wd = K.weekData(d, curWk), s = sym();
+    var h = '<section id="vgb-week-sec"><div class="vgb-kpis">' +
+      kpi("EXPECTED THIS WEEK", M.fmt(wd.expectedC, s), "cyan") +
+      kpi("ARRIVED", M.fmt(wd.arrivedC, s), wd.arrivedC > 0 ? "pos" : "neg") +
+      kpi("REMAINING TO ARRIVE", M.fmt(Math.max(0, wd.expectedC - wd.arrivedC), s), "gold") +
+      kpi("SPENDABLE", M.fmt(wd.spendableC, s), wd.spendableC >= 0 ? "pos" : "neg") +
+      "</div>";
+    if (wd.overC) h += '<div class="vgb-warn red">OVER-COMMITTED BY ' + M.fmt(wd.overC, s) + " . COMMITMENTS EXCEED MONEY THAT HAS ARRIVED. NOTHING IS HIDDEN OR BLOCKED.</div>";
+    h += '<article class="vgb-card"><h3>EXPECTED INCOME THIS WEEK</h3>';
+    if (!wd.expected.length) h += '<p class="vgb-dim">NOTHING EXPECTED IN THESE SEVEN DAYS. ONE-OFF INCOME IS ADDED ON THE MONTH TAB.</p>';
+    wd.expected.forEach(function (x) {
+      h += '<div class="vgb-incrow' + (x.state === "AWAITING" ? "" : " rec") + '"><div><b>' + esc(x.src.label) + "</b><span>" +
+        (x.state === "AWAITING" ? "EXPECTED " + esc(x.src.date) + " . " + M.fmt(x.expected_c, s)
+          : "RECEIVED " + M.fmt(x.received_c, s) + " OF " + M.fmt(x.expected_c, s) + (x.state === "PARTIAL" ? " . PARTIAL" : x.state === "OVERPAID" ? " . OVERPAID" : "")) +
+        "</span></div>";
+      if (x.state === "AWAITING") h += '<button class="vgb-btn money" data-action="arrive" data-id="' + esc(x.src.id) + '">MONEY ARRIVED</button>';
+      else {
+        h += '<span class="vgb-badge ' + x.state.toLowerCase() + '">' + x.state + "</span>" +
+          '<button class="vgb-btn ghost sm" data-action="arrive" data-id="' + esc(x.src.id) + '">+ PARTIAL / CORRECTION</button>';
+        if (x.events.length) h += '<button class="vgb-btn ghost sm" data-action="undo-receipt" data-id="' + esc(x.events[x.events.length - 1].id) + '">UNDO LAST</button>';
+      }
+      h += "</div>";
+    });
+    h += "</article>";
+    if (wd.bills.length) {
+      h += '<article class="vgb-card"><h3>BILLS DUE THIS WEEK</h3>';
+      wd.bills.forEach(function (b) { h += '<div class="vgb-row"><span>' + esc(b.label) + " . " + esc(b.date) + (b.fixed ? " . FIXED" : "") + '</span><b class="neg">' + M.fmt(b.amount_c, s) + "</b></div>"; });
+      h += "</article>";
+    }
+    h += '<article class="vgb-card"><h3>WEEKLY BUDGETS . EDITABLE</h3><table class="vgb-grid"><tr><th>AREA</th><th>SUGGESTED</th><th>BUDGET</th><th>ACTUAL</th><th>REMAINING</th></tr>';
+    d.areas.forEach(function (a) {
+      var sugC = (wd.suggested[a.id] || {})[curWk] || 0, bud = wd.budgets[a.id] || 0;
+      var spent = wd.actuals.filter(function (e) { return e.cat_id === a.id; }).reduce(function (x, e) { return x + e.amount_c; }, 0);
+      var left = bud - spent;
+      h += '<tr><td>' + esc(a.label) + "</td><td class=\"vgb-dim\">" + M.fmt(sugC, s) + "</td><td><input class=\"vgb-inp\" data-action=\"set-budget\" data-id=\"" + a.id + "\" value=\"" + (bud / 100).toFixed(2) + "\"></td><td>" + M.fmt(spent, s) + "</td><td class=\"" + (left >= 0 ? "pos" : "neg") + "\">" + M.fmt(left, s) + "</td></tr>";
+    });
+    h += "</table>";
+    var editedWks = 0, allWks = C.monthWeeks(curYm, d.week_start);
+    allWks.forEach(function (w) { var x2 = d.weeks[C.iso(w)]; if (x2 && x2.budgets && Object.keys(x2.budgets).length) editedWks++; });
+    h += '<div class="vgb-btnrow"><span class="vgb-dim">EDITED WEEKS THIS MONTH: ' + editedWks + " OF " + allWks.length + '</span><button class="vgb-btn ghost sm" data-action="reset-week">RESET WEEK TO SUGGESTED</button></div>';
+    var wc = chart("weeklyPlanVsActual", { currency: s, items: d.areas.map(function (a) {
+      var spent = wd.actuals.filter(function (e) { return e.cat_id === a.id; }).reduce(function (x, e) { return x + e.amount_c; }, 0);
+      return { label: a.label, planned: (wd.budgets[a.id] || 0) / 100, actual: spent / 100 };
+    }) });
+    if (wc) h += '<div class="vgb-chart">' + wc + "</div>";
+    h += "</article>";
+    var catOpts = d.areas.map(function (a) { return '<option value="' + a.id + '">' + esc(a.label) + "</option>"; }).join("");
+    h += '<article class="vgb-card"><h3>ADD SPENDING (ASSIGNS BY DATE TO THE RIGHT WEEK)</h3><div class="vgb-inline">' +
+      '<select id="vgb-entry-cat">' + catOpts + '</select><input id="vgb-entry-amount" class="vgb-inp" placeholder="Amount"><input id="vgb-entry-date" class="vgb-inp" value="' + todayIso() + '"><input id="vgb-entry-note" class="vgb-inp wide" placeholder="Note (optional)">' +
+      '<button class="vgb-btn add" data-action="add-spend">RECORD ACTUAL</button></div><div id="vgb-actuals">';
+    wd.actuals.forEach(function (e) {
+      h += '<div class="vgb-row"><span>' + esc(e.at) + " . " + esc(e.label || e.cat_id) + (e.note ? " . " + esc(e.note) : "") + '</span><b>' + M.fmt(e.amount_c, s) + ' <button class="vgb-btn ghost sm" data-action="del-actual" data-id="' + esc(e.id) + '">X</button></b></div>';
+    });
+    h += "</div></article></section>";
+    return h;
+  }
+
+  /* ---------- MONTH ---------- */
+  function renderMonth() {
+    var d = doc(), tot = K.monthTotals(d, curYm), s = sym();
+    var wks = C.monthWeeks(curYm, d.week_start);
+    var edited = 0, monthArrived = 0, monthSpent = 0;
+    wks.forEach(function (w) {
+      var wd = K.weekData(d, C.iso(w));
+      monthArrived += wd.arrivedC; monthSpent += wd.actualsC;
+      var x = d.weeks[C.iso(w)]; if (x && x.budgets && Object.keys(x.budgets).length) edited++;
+    });
+    var h = '<section id="vgb-month-sec"><div class="vgb-kpis six">' +
+      kpi("EXPECTED INCOME", M.fmt(tot.incomeC, s), "cyan") +
+      kpi("RECEIVED", M.fmt(monthArrived, s), "pos") +
+      kpi("BILLS DUE", M.fmt(tot.billsC, s), "neg") +
+      kpi("SPENT", M.fmt(monthSpent, s), "gold") +
+      kpi("SAVINGS SLICE", M.fmt(tot.savingsC, s), "vio") +
+      kpi("EDITED WEEKS", edited + " OF " + wks.length, edited ? "gold" : "") +
+      '</div><article class="vgb-card"><h3>MONTH ADJUSTMENTS</h3><div class="vgb-inline">' +
+      '<input id="vgb-ov-label" class="vgb-inp wide" placeholder="One-off income label"><input id="vgb-ov-amount" class="vgb-inp" placeholder="Amount"><input id="vgb-ov-day" class="vgb-inp num" value="1">' +
+      '<button class="vgb-btn add" data-action="add-oneoff">ADD ONE-OFF INCOME</button>' +
+      '<button class="vgb-btn ghost" data-action="regen-month">REGENERATE SUGGESTIONS</button></div>';
+    var mo = d.months[curYm];
+    if (mo && mo.income_overrides && mo.income_overrides.length) {
+      mo.income_overrides.forEach(function (r) {
+        h += '<div class="vgb-row"><span>' + esc(r.label) + " . day " + r.day + "</span><b>" + M.fmt(r.amount_c, s) + ' <button class="vgb-btn ghost sm" data-action="del-oneoff" data-id="' + esc(r.id) + '">X</button></b></div>';
+      });
+    }
+    h += "</article><div class=\"vgb-wcols\">";
+    wks.forEach(function (w, i) {
+      var wk = C.iso(w), wd = K.weekData(d, wk);
+      var status = wd.expected.length ? (wd.expectedC > 0 && wd.arrivedC >= wd.expectedC ? "RECEIVED" : wd.arrivedC > 0 ? "PARTIAL" : "AWAITING") : "PLANNED";
+      var outMonth = wk.slice(0, 7) !== curYm;
+      h += '<div class="vgb-wcard' + (wk === curWk ? " cur" : "") + (outMonth ? " out" : "") + '"><div class="vgb-wch"><b>WEEK ' + (i + 1) + "</b><span class=\"vgb-dim\">" + C.wkLabel(wk) + '</span><span class="vgb-badge ' + status.toLowerCase() + '">' + status + "</span></div>" +
+        '<div class="vgb-wgrid"><div><span>EXPECTED</span><b>' + M.fmt(wd.expectedC, s) + "</b></div><div><span>ARRIVED</span><b class=\"" + (wd.arrivedC ? "pos" : "vgb-dim") + "\">" + M.fmt(wd.arrivedC, s) + "</b></div>" +
+        "<div><span>BUDGETED</span><b>" + M.fmt(wd.budgetsC, s) + "</b></div><div><span>SPENT</span><b>" + M.fmt(wd.actualsC, s) + "</b></div>" +
+        '<div><span>LEFT</span><b class="' + (wd.arrivedC - wd.actualsC >= 0 ? "pos" : "neg") + '">' + M.fmt(wd.arrivedC - wd.actualsC, s) + "</b></div></div>" +
+        '<button class="vgb-btn ghost sm" data-action="goto-week" data-wk="' + wk + '">OPEN WEEK</button></div>';
+    });
+    h += "</div></section>";
+    return h;
+  }
+
+  /* ---------- GOALS ---------- */
+  function renderGoals() {
+    var d = doc(), s = sym(), tw = todayWk();
+    function card(o, kind) {
+      var saved = kind === "goal" ? K.goalSaved(o) : K.purchaseSaved(o);
+      var target = kind === "goal" ? o.target_c : o.est_cost_c;
+      var rem = Math.max(0, target - saved);
+      var pctv = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0;
+      var suggest = K.suggestWeekly(d.week_start, { target_c: target, deadline: o.deadline, weekly_c: o.weekly_c, events: o.events, kind: kind }, tw);
+      var cls = kind === "goal" ? (saved >= target && target > 0 ? "vio" : "") : o.status === "bought" ? "pos" : "gold";
+      var funded = kind === "goal" && saved >= target && target > 0;
+      var h = '<div class="vgb-gcard"><div class="vgb-grow"><b>' + esc(o.label) + "</b>";
+      if (kind === "purchase") h += '<span class="vgb-badge ' + o.status + '">' + o.status.toUpperCase() + "</span>";
+      if (funded) h += '<span class="vgb-badge funded">FUNDED</span>';
+      h += '<span class="vgb-dim">TARGET ' + M.fmt(target, s) + (o.deadline ? " . BY " + esc(o.deadline) : "") + "</span></div>";
+      h += '<div class="vgb-pbar ' + cls + '"><i style="width:' + pctv + '%"></i></div>';
+      h += '<div class="vgb-kv"><span>SAVED</span><b class="pos">' + M.fmt(saved, s) + "</b><span>REMAINING</span><b>" + M.fmt(rem, s) + "</b>" +
+        '<span>SUGGESTED WEEKLY</span><b class="vio">' + (suggest != null ? M.fmt(suggest, s) : "N/A") + "</b>" +
+        '<span>AUTO-FEED</span><b class="' + (o.auto_feed !== false ? "pos" : "vgb-dim") + '">' + (o.auto_feed !== false ? "ON" : "OFF") + "</b></div>";
+      if (o.status === "bought") h += '<div class="vgb-dim">BOUGHT ' + esc(o.bought_at || "") + " . ACTUAL " + M.fmt(o.actual_cost_c || 0, s) + "</div>";
+      h += '<div class="vgb-grow">';
+      if (kind === "goal" && !funded) h += '<button class="vgb-btn add sm" data-action="add-contrib" data-kind="goal" data-id="' + o.id + '">+ ADD CONTRIBUTION</button>';
+      if (kind === "goal" && funded && (o.events || []).length) h += '<button class="vgb-btn ghost sm" data-action="add-contrib" data-kind="goal" data-id="' + o.id + '">ADD BEYOND TARGET</button>';
+      if (kind === "purchase" && o.status === "saving") h += '<button class="vgb-btn add sm" data-action="add-contrib" data-kind="purchase" data-id="' + o.id + '">+ ADD TO POT</button>';
+      if ((o.events || []).length) h += '<button class="vgb-btn ghost sm" data-action="undo-contrib" data-kind="' + kind + '" data-id="' + o.id + '">UNDO LAST</button>';
+      if (kind === "purchase" && o.status !== "bought") h += '<button class="vgb-btn buy sm" data-action="mark-bought" data-id="' + o.id + '">MARK BOUGHT</button>';
+      h += '<button class="vgb-btn ghost sm" data-action="edit-o" data-kind="' + kind + '" data-id="' + o.id + '">EDIT</button>' +
+        '<button class="vgb-btn ghost sm" data-action="del-o" data-kind="' + kind + '" data-id="' + o.id + '">DELETE</button></div>';
+      if ((o.events || []).length) {
+        h += '<details class="vgb-dim"><summary>CONTRIBUTION HISTORY (' + o.events.length + ")</summary>";
+        o.events.forEach(function (e) { h += "<div>" + esc(e.at) + " . " + M.fmt(e.amount_c, s) + (e.src === "auto" ? " . AUTO" : "") + (e.note ? " . " + esc(e.note) : "") + "</div>"; });
+        h += "</details>";
+      }
+      h += "</div>";
+      return h;
+    }
+    var h = '<section id="vgb-goals-sec"><div class="vgb-cols"><article class="vgb-card"><h3>SAVINGS GOALS (' + d.goals.length + "/" + CAP.goals + ")</h3>";
+    if (!d.goals.length) h += '<p class="vgb-dim">NO GOALS YET. A GOAL HAS A TARGET AND OPTIONAL DEADLINE; THE APP DERIVES THE WEEKLY AMOUNT THAT GETS YOU THERE.</p>';
+    d.goals.forEach(function (g) { h += card(g, "goal"); });
+    h += '<div class="vgb-inline"><input id="vgb-goal-label" class="vgb-inp wide" placeholder="Goal name"><input id="vgb-goal-target" class="vgb-inp" placeholder="Target amount"><input id="vgb-goal-deadline" class="vgb-inp" placeholder="Deadline YYYY-MM-DD"><button class="vgb-btn add" data-action="add-goal">+ NEW GOAL</button></div></article>';
+    h += '<article class="vgb-card"><h3>BIG PURCHASES (' + d.purchases.length + "/" + CAP.purchases + ")</h3>";
+    if (!d.purchases.length) h += '<p class="vgb-dim">NO PURCHASE POTS YET. SAVE TOWARD A NAMED ONE-TIME BUY; MARK IT BOUGHT WHEN IT HAPPENS.</p>';
+    d.purchases.forEach(function (p) { h += card(p, "purchase"); });
+    h += '<div class="vgb-inline"><input id="vgb-pur-label" class="vgb-inp wide" placeholder="Purchase name"><input id="vgb-pur-cost" class="vgb-inp" placeholder="Estimated cost"><input id="vgb-pur-deadline" class="vgb-inp" placeholder="Deadline YYYY-MM-DD"><button class="vgb-btn add" data-action="add-purchase">+ NEW PURCHASE</button></div></article></div></section>';
+    return h;
+  }
+
+  /* ---------- PLAN ---------- */
+  function planAlloc(d, tot) {
+    var pool = tot.incomeC - tot.billsC - tot.savingsC;
+    if (pool < 0) return { pool: pool, alloc: [] };
+    var wsum = d.areas.reduce(function (x, a) { return x + (+a.weight || 1); }, 0) || 1, alloc = [], acc = 0;
+    d.areas.forEach(function (a, i) {
+      var v = i === d.areas.length - 1 ? pool - acc : Math.round(pool * (+a.weight || 1) / wsum);
+      acc += v; alloc.push(v);
+    });
+    return { pool: pool, alloc: alloc };
+  }
+  function renderPlan() {
+    var d = doc(), tot = K.monthTotals(d, curYm), s = sym();
+    var pa = planAlloc(d, tot), pool = pa.pool;
+    var h = '<section id="vgb-plan-sec"><article class="vgb-card"><h3>PLAN GENERATOR . ' + C.label(curYm) + "</h3>" +
+      '<div class="vgb-calc"><div class="vgb-cline"><span>PLANNED INCOME (RECURRING + ONE-OFF)</span><b class="pos">' + M.fmt(tot.incomeC, s) + "</b></div>" +
+      '<div class="vgb-cline"><span>MINUS BILLS DUE THIS MONTH</span><b class="neg">-' + M.fmt(tot.billsC, s) + "</b></div>" +
+      '<div class="vgb-cline"><span>MINUS SAVINGS SLICE (' + d.savings_percent + '%)</span><b class="vio">-' + M.fmt(tot.savingsC, s) + "</b></div>" +
+      '<div class="vgb-cline tot"><span>AVAILABLE SPENDING POOL</span><b class="gold">' + M.fmt(pool, s) + "</b></div></div>";
+    if (pool < 0) h += '<div class="vgb-warn red">BILLS + SAVINGS EXCEED PLANNED INCOME BY ' + M.fmt(-pool, s) + ". THE APP REPORTS THE GAP INSTEAD OF INVENTING AMOUNTS.</div>";
+    if (pool >= 0 && d.areas.length) {
+      var nwk = C.monthWeeks(curYm, d.week_start).length;
+      h += '<table class="vgb-grid"><tr><th>AREA</th><th>WEIGHT</th><th>MONTHLY</th><th>WEEKLY</th><th></th></tr>';
+      d.areas.forEach(function (a, i) {
+        var parts = M.splitC(pa.alloc[i], nwk);
+        h += "<tr><td>" + esc(a.label) + "</td><td>" + (a.weight || 1) + "</td><td>" + M.fmt(pa.alloc[i], s) + "</td><td>" + parts.map(function (p) { return M.fmt(p, s); }).join(" / ") + "</td><td>" +
+          '<button class="vgb-btn ghost sm" data-action="apply-area" data-id="' + a.id + '" data-amt="' + pa.alloc[i] + '">APPLY</button></td></tr>';
+      });
+      h += "</table><div class=\"vgb-btnrow\"><span class=\"vgb-dim\">SUGGESTIONS ARE NOT ACTUALS . APPLYING WRITES WEEKLY BUDGETS ONLY</span>" +
+        '<button class="vgb-btn add" data-action="apply-all">APPLY ALL &amp; WRITE WEEKS</button></div>';
+      var ab = chart("allocationBar", { currency: s, total: pool / 100, segments: d.areas.map(function (a, i) { return { label: a.label, value: pa.alloc[i] / 100, kind: "left" }; }) });
+      if (ab) h += '<div class="vgb-chart">' + ab + "</div>";
+    }
+    h += "</article></section>";
+    return h;
+  }
+
+  /* ---------- HISTORY ---------- */
   function renderHistory() {
-    var keys = Object.keys(data.months).sort();
-    $("#vgb-history").innerHTML = keys.length ? keys.map(function (ym) {
-      var p = compute(ym);
-      var spent = p.goals.reduce(function (s, g) { return s + g.spent; }, 0);
-      return '<div class="vgb-row"><span><b>' + esc(ym) + '</b> <small class="vgb-dim">' + money(p.income) + " in / " + money(p.ob) + " owed / " + money(spent) + " spent</small></span>" +
-        '<b class="' + (p.available < 0 ? "neg" : "pos") + '">' + money(p.available) + ' left</b><button data-action="open-month" data-ym="' + esc(ym) + '">Open</button></div>';
-    }).join("") : '<p class="vgb-dim">No months recorded yet.</p>';
-  }
-
-  /* ---------- setup wizard: income is captured once, for every month ---------- */
-  var step = 0, wizDraft = {};
-  function wizOpen() { step = 0; wizDraft = {}; $("#vgb-wiz").hidden = false; wizDraw(); }
-  function wizDraw() {
-    wizApply();
-    var titles = ["Bills", "Income", "Odd jobs", "Spending goals", "Review"];
-    $("#vgb-wiztitle").textContent = "Setup: " + titles[step];
-    $("#vgb-wizstep").textContent = "Step " + (step + 1) + " of 5";
-    $("#vgb-wiz-next") ;
-    var next = mount.querySelector('[data-action="wiz-next"]');
-    next.textContent = step === 4 ? "Save setup" : "Continue";
-    if (step === 0) {
-      $("#vgb-wizbody").innerHTML = cats().filter(function (c) { return c.group === "bill" || c.group === "fixed"; }).map(function (c) {
-        return '<div class="vgb-card"><b>' + esc(c.label) + "</b>" +
-          '<div class="vgb-inline">' + selectField("Cadence", "wz_" + c.id + "_cadence", c.cadence, CAD) +
-          field("Amount", "wz_" + c.id + "_amount", c.amount, "number") +
-          field("Due day", "wz_" + c.id + "_due", c.due_day || 1, "number") + "</div></div>";
-      }).join("");
-    } else if (step === 1) {
-      $("#vgb-wizbody").innerHTML = '<p class="vgb-dim">Enter your income once. These amounts are used for every month - you will never be asked again per month.</p>' +
-        (data.settings.income || []).map(function (r) {
-          return '<div class="vgb-card"><b>Income slot ' + esc(r.slot) + "</b>" + field("Label", "wz_inc_label_" + r.slot, r.label) +
-            '<div class="vgb-inline">' + field("Amount", "wz_inc_amount_" + r.slot, r.amount, "number") +
-            field("Day", "wz_inc_day_" + r.slot, r.day || 1, "number") + "</div></div>";
-        }).join("");
-    } else if (step === 2) {
-      $("#vgb-wizbody").innerHTML = '<p class="vgb-dim">Optional standing odd-job template. Odd jobs you add in the Month tab are one-off.</p>' +
-        field("Odd job label", "wz_gig_label", (data.settings.gig_templates || [{}])[0].label || "") +
-        field("Typical amount", "wz_gig_amount", (data.settings.gig_templates || [{}])[0].amount || 0, "number");
-    } else if (step === 3) {
-      $("#vgb-wizbody").innerHTML = cats("goal").map(function (c) {
-        var t = c.target || c.amount || 0;
-        return field(c.label + " monthly amount", "wz_" + c.id + "_target", t, "number") +
-          '<p class="vgb-dim">Per week across ' + weeksOf(month) + " weeks: " + money(t / weeksOf(month)) + "</p>";
-      }).join("");
-    } else {
-      var p = compute(month);
-      $("#vgb-wizbody").innerHTML = '<p class="vgb-dim">Review before saving. Income is stored once and reused for every month.</p>' +
-        '<div class="vgb-row"><span>Income (every month)</span><b class="pos">' + money(p.income) + "</b></div>" +
-        '<div class="vgb-row"><span>Bills and fixed costs</span><b class="neg">' + money(p.ob) + "</b></div>" +
-        '<div class="vgb-row"><span>Savings slice</span><b class="gold">' + money(p.savings) + "</b></div>" +
-        '<div class="vgb-row"><span>Left for goals</span><b>' + money(p.available) + "</b></div>";
+    var d = doc(), s = sym();
+    var yms = Object.keys(d.weeks).map(function (w) { return w.slice(0, 7); });
+    K.contributionEvents(d).forEach(function (e) { if (/^\d{4}-\d{2}/.test(e.at || "")) yms.push(e.at.slice(0, 7)); });
+    Object.keys(d.months).forEach(function (m) { yms.push(m); });
+    yms = yms.filter(function (v, i, a) { return a.indexOf(v) === i && /^\d{4}-\d{2}$/.test(v); }).sort().reverse().slice(0, 24);
+    function monthAgg(ym) {
+      var arr = 0, spent = 0, saved = 0;
+      C.monthWeeks(ym, d.week_start).forEach(function (w) {
+        var wd = d.weeks[C.iso(w)] || {};
+        arr += (wd.income_received || []).reduce(function (x, r) { return x + r.amount_c; }, 0);
+        spent += (wd.actuals || []).reduce(function (x, r) { return x + r.amount_c; }, 0);
+      });
+      K.contributionEvents(d).forEach(function (e) { if (e.at && e.at.slice(0, 7) === ym) saved += e.amount_c; });
+      return { arr: arr, spent: spent, saved: saved };
     }
-  }
-  function wizGrab() {
-    mount.querySelectorAll('#vgb-wizbody [data-key]').forEach(function (i) {
-      wizDraft[i.dataset.key] = i.type === "number" ? num(i.value, 0) : i.value;
+    var h = '<section id="vgb-history-sec"><article class="vgb-card"><h3>MONTH SUMMARIES</h3>';
+    if (!yms.length) h += '<p class="vgb-dim">NOTHING RECORDED YET.</p>';
+    else {
+      h += '<table class="vgb-grid"><tr><th>MONTH</th><th>EXPECTED</th><th>RECEIVED</th><th>BILLS</th><th>SPENT</th><th>SAVED</th></tr>';
+      yms.forEach(function (ym) {
+        var tot = K.monthTotals(d, ym), ag = monthAgg(ym);
+        h += "<tr><td>" + C.label(ym) + "</td><td>" + M.fmt(tot.incomeC, s) + '</td><td class="pos">' + M.fmt(ag.arr, s) + "</td><td>" + M.fmt(tot.billsC, s) + "</td><td>" + M.fmt(ag.spent, s) + '</td><td class="vio">' + M.fmt(ag.saved, s) + "</td></tr>";
+      });
+      h += "</table>";
+      var trend = chart("monthlyTrend", { currency: s, current: curYm, months: yms.slice(0, 12).reverse().map(function (ym) {
+        var tot = K.monthTotals(d, ym), ag = monthAgg(ym);
+        return { ym: ym, income: tot.incomeC / 100, bills: tot.billsC / 100, spent: ag.spent / 100, savings: ag.saved / 100 };
+      }) });
+      if (trend) h += '<h3 class="vgb-sub">TWELVE-MONTH VIEW</h3><div class="vgb-chart">' + trend + "</div>";
+    }
+    h += "</article><article class=\"vgb-card\"><h3>INCOME RECEIPT LEDGER (IMMUTABLE HISTORY)</h3>";
+    var rows = [];
+    Object.keys(d.weeks).forEach(function (w) { ((d.weeks[w] || {}).income_received || []).forEach(function (r) { rows.push({ at: r.at || w, amount_c: r.amount_c, partial: r.partial }); }); });
+    rows.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+    if (!rows.length) h += '<p class="vgb-dim">NO RECEIPTS RECORDED YET. USE MONEY ARRIVED ON THE WEEK TAB.</p>';
+    rows.slice(0, 50).forEach(function (r) {
+      h += '<div class="vgb-row"><span>' + esc(r.at) + (r.partial ? " . PARTIAL" : "") + '</span><b class="pos">' + M.fmt(r.amount_c, s) + "</b></div>";
     });
-  }
-  /* Apply the wizard draft into the plan settings. Runs on EVERY step change,
-     not only at the end: what you already typed is real data, so the Review
-     step shows the numbers you entered and a closed tab keeps them. */
-  function wizApply() {
-    wizGrab();
-    (data.settings.categories || []).forEach(function (c) {
-      var k = "wz_" + c.id + "_amount";
-      if (wizDraft[k] !== undefined) { if (c.group === "goal") c.target = wizDraft[k]; else c.amount = wizDraft[k]; }
-      var kk = "wz_" + c.id + "_target";
-      if (wizDraft[kk] !== undefined) c.target = wizDraft[kk];
-      var kc = "wz_" + c.id + "_cadence";
-      if (wizDraft[kc] !== undefined && CAD.indexOf(wizDraft[kc]) >= 0) {
-        c.cadence = wizDraft[kc]; c.every = WORD_CYCLE[c.cadence]; c.anchor = data.settings.start_month;
-      }
-      var kd = "wz_" + c.id + "_due";
-      if (wizDraft[kd] !== undefined) c.due_day = Math.min(Math.max(wizDraft[kd], 1), 31);
-    });
-    (data.settings.income || []).forEach(function (r) {
-      var a = wizDraft["wz_inc_amount_" + r.slot];
-      if (a !== undefined) r.amount = a;
-      if (wizDraft["wz_inc_label_" + r.slot] !== undefined) r.label = wizDraft["wz_inc_label_" + r.slot];
-      if (wizDraft["wz_inc_day_" + r.slot] !== undefined) r.day = Math.min(Math.max(wizDraft["wz_inc_day_" + r.slot], 1), 31);
-    });
-    var gl = wizDraft["wz_gig_label"], ga = wizDraft["wz_gig_amount"];
-    if (gl !== undefined && String(gl).trim()) data.settings.gig_templates[0] = { label: gl, amount: num(ga, 0), cadence: "weekly" };
-  }
-  function wizFinish() {
-    wizApply();
-    data.settings.setup_done = true;
-    save();
-    $("#vgb-wiz").hidden = true;
-    render();
+    h += "</article></section>";
+    return h;
   }
 
-  /* ---------- charts (window.vgBudgetCharts is optional by design) ---------- */
-  var CHARTS = window.vgBudgetCharts || null;
-  var GOAL_KIND = { groceries: "food", eating_out: "eat", entertainment: "fun", gas_fillups: "fuel", household: "home" };
-  var GOAL_COLOR = { food: "var(--cyan,#00d9ff)", eat: "var(--violet,#8b5cf6)", fun: "var(--vgb-gold,#ffb347)", fuel: "var(--vgb-pos,#3fe0a0)", home: "var(--vgb-dim,#7d90a8)" };
+  /* ---------- SETTINGS ---------- */
+  function renderSettings() {
+    var d = doc(), s = sym();
+    var h = '<section id="vgb-settings-sec"><div class="vgb-cols"><article class="vgb-card"><h3>RECURRING INCOME (MAX ' + CAP.income + ")</h3>";
+    d.income.forEach(function (r) {
+      h += '<div class="vgb-srow"><b>' + esc(r.label) + '</b><span class="vgb-dim">DAY ' + r.day + " . " + M.fmt(r.amount_c, s) + '</span><button class="vgb-btn ghost sm" data-action="del-income" data-id="' + r.id + '">DELETE</button></div>';
+    });
+    h += '<div class="vgb-inline"><input id="vgb-inc-label" class="vgb-inp wide" placeholder="Label (e.g. Salary)"><input id="vgb-inc-amount" class="vgb-inp" placeholder="Monthly amount"><input id="vgb-inc-day" class="vgb-inp num" value="1"><button class="vgb-btn add" data-action="add-income">+ ADD INCOME</button></div>';
+    h += '<h3 class="vgb-sub">BILLS (MAX ' + CAP.bills + ")</h3>";
+    d.bills.forEach(function (b) {
+      h += '<div class="vgb-srow"><b>' + esc(b.label) + '</b><span class="vgb-dim">DAY ' + b.day + " . " + M.fmt(b.amount_c, s) + " . EVERY " + b.cycle + " MO" + (b.fixed ? " . FIXED" : "") + '</span><button class="vgb-btn ghost sm" data-action="del-bill" data-id="' + b.id + '">DELETE</button></div>';
+    });
+    h += '<div class="vgb-inline"><input id="vgb-bill-label" class="vgb-inp wide" placeholder="Bill name"><input id="vgb-bill-amount" class="vgb-inp" placeholder="Amount"><input id="vgb-bill-day" class="vgb-inp num" value="1"><select id="vgb-bill-cycle" class="vgb-inp"><option value="1">MONTHLY</option><option value="2">EVERY 2 MO</option><option value="3">EVERY 3 MO</option><option value="6">EVERY 6 MO</option><option value="12">ANNUAL</option></select><label class="vgb-dim"><input type="checkbox" id="vgb-bill-fixed"> FIXED</label><button class="vgb-btn add" data-action="add-bill">+ ADD BILL</button></article>';
+    h += '<article class="vgb-card"><h3>SPENDING AREAS (MAX ' + CAP.areas + ")</h3>";
+    d.areas.forEach(function (a) {
+      h += '<div class="vgb-srow"><b>' + esc(a.label) + '</b><span class="vgb-dim">MONTHLY ' + M.fmt(a.monthly_c, s) + " . WEIGHT " + (a.weight || 1) + '</span><button class="vgb-btn ghost sm" data-action="del-area" data-id="' + a.id + '">DELETE</button></div>';
+    });
+    h += '<div class="vgb-inline"><input id="vgb-area-label" class="vgb-inp wide" placeholder="Area name"><input id="vgb-area-monthly" class="vgb-inp" placeholder="Monthly amount"><input id="vgb-area-weight" class="vgb-inp num" value="15"><button class="vgb-btn add" data-action="add-area">+ ADD AREA</button></div>';
+    h += '<h3 class="vgb-sub">PREFERENCES</h3><div class="vgb-inline"><label class="vgb-dim">WEEK STARTS</label><select id="vgb-ws"><option value="0"' + (d.week_start === 0 ? " selected" : "") + '>SUNDAY</option><option value="1"' + (d.week_start === 1 ? " selected" : "") + '>MONDAY</option><option value="6"' + (d.week_start === 6 ? " selected" : "") + '>SATURDAY</option></select><label class="vgb-dim">SYMBOL</label><select id="vgb-cur"><option>$</option><option>&euro;</option><option>&pound;</option></select><label class="vgb-dim">SAVINGS %</label><input id="vgb-sp" class="vgb-inp num" value="' + d.savings_percent + '"><label class="vgb-dim">OPENING BALANCE</label><input id="vgb-ob" class="vgb-inp" value="' + ((d.opening_balance_c || 0) / 100).toFixed(2) + '"><button class="vgb-btn add" data-action="save-prefs">SAVE PREFERENCES</button></div><p class="vgb-dim">CHANGING THE WEEK-START DAY RE-KEYS EXISTING WEEK RECORDS AND TAKES A BACKUP FIRST.</p>';
+    h += '<h3 class="vgb-sub">DATA</h3><div class="vgb-btnrow"><button class="vgb-btn ghost" data-action="export">EXPORT JSON</button><label class="vgb-btn ghost">IMPORT JSON<input type="file" id="vgb-import" accept=".json,application/json" style="display:none"></label><button class="vgb-btn ghost" data-action="reset-demo">RESET DEMO</button></div>';
+    h += '<h3 class="vgb-sub">PLANS (MAX ' + CAP.plans + ')</h3><div class="vgb-btnrow"><input id="vgb-newplan" class="vgb-inp wide" placeholder="New plan name"><button class="vgb-btn ghost" data-action="new-plan">NEW PLAN</button><button class="vgb-btn ghost" data-action="dup-plan">DUPLICATE CURRENT</button><button class="vgb-btn ghost" data-action="run-setup">RUN SETUP WIZARD</button></div>';
+    h += '<p id="vgb-note" class="vgb-dim"></p></article></div></section>';
+    return h;
+  }
 
-  function legendHTML(items) {
-    return items.map(function (s) {
-      return '<span class="vgb-lg"><i style="background:' + s.color + '"></i>' + esc(s.label) +
-        " <b>" + money(s.value) + "</b></span>";
+  /* ---------- wizard ---------- */
+  var WIZ_STEPS = ["WELCOME", "INCOME", "BILLS", "SPENDING AREAS", "SAVINGS %", "SAVINGS GOALS", "BIG PURCHASES", "REVIEW"];
+  function renderWizard() {
+    var d = doc(), s = sym();
+    var rail = WIZ_STEPS.map(function (t, i) {
+      return '<span class="' + (i < wiz.step ? "done" : i === wiz.step ? "cur" : "") + '">' + (i + 1) + " " + t + "</span>";
     }).join("");
-  }
-
-  function trendMonths(from, count) {
-    var out = [];
-    for (var i = 0; i < count; i++) {
-      var ym = shift(from, i - Math.floor(count / 2));
-      if (count % 2 === 0) ym = shift(from, i - count / 2);
-      var p = compute(ym);
-      out.push({ ym: ym, income: p.income, bills: p.ob, spent: p.goals.reduce(function (s, g) { return s + g.spent; }, 0), savings: p.savings });
+    function added(list, extra) {
+      var h = "";
+      list.forEach(function (o) { h += '<div class="vgb-srow"><b>' + esc(o.label) + '</b><span class="vgb-dim">' + extra(o) + "</span></div>"; });
+      return h;
     }
-    return out;
-  }
-
-  function renderCharts(ym, p) {
-    if (!CHARTS) return;
-    try {
-      var segs = [{ label: "Bills", value: p.ob, kind: "bill" }, { label: "Savings", value: p.savings, kind: "savings" },
-        { label: "Spending areas", value: p.gt, kind: "goal" }, { label: "Left over", value: Math.max(0, p.unallocated), kind: "left" }];
-      if (p.shortfall > 0) segs = segs.slice(0, 3).concat([{ label: "Short by", value: p.shortfall, kind: "short" }]);
-      var bar = CHARTS.allocationBar({ currency: CUR, total: Math.max(p.income, p.ob + p.savings + p.gt), segments: segs });
-      if (bar) {
-        $("#vgb-planchart").innerHTML = bar;
-        $("#vgb-planlegend").innerHTML = legendHTML(segs.map(function (s) {
-          return { label: s.label, value: s.value, color: s.kind === "bill" ? "var(--vgb-neg,#ff5d5d)" : s.kind === "savings" ? "var(--vgb-gold,#ffb347)" : s.kind === "goal" ? "var(--violet,#8b5cf6)" : s.kind === "short" ? "var(--vgb-neg,#ff5d5d)" : "var(--vgb-pos,#3fe0a0)" };
-        }));
-      } else { $("#vgb-planchart").innerHTML = ""; $("#vgb-planlegend").innerHTML = ""; }
-
-      var wf = CHARTS.waterfall({ currency: CUR, total: p.income, deductions: [
-        { label: "Bills", value: p.ob, kind: "bill" }, { label: "Savings", value: p.savings, kind: "savings" },
-        { label: "Spending areas", value: p.gt, kind: "goal" }] });
-      $("#vgb-waterfall").innerHTML = wf || "";
-      $("#vgb-legend").innerHTML = legendHTML([
-        { label: "Income", value: p.income, color: "var(--vgb-pos,#3fe0a0)" },
-        { label: "Bills", value: p.ob, color: "var(--vgb-neg,#ff5d5d)" },
-        { label: "Savings", value: p.savings, color: "var(--vgb-gold,#ffb347)" },
-        { label: "Spending areas", value: p.gt, color: "var(--violet,#8b5cf6)" },
-        { label: p.unallocated < 0 ? "Short by" : "Left over", value: Math.abs(p.unallocated), color: p.unallocated < 0 ? "var(--vgb-neg,#ff5d5d)" : "var(--vgb-pos,#3fe0a0)" }]);
-
-      var items = p.goals.map(function (g) { return { label: g.label, budget: g.budget, spent: g.spent }; });
-      var rings = items.length ? CHARTS.categoryRings({ currency: CUR, items: items }) : "";
-      $("#vgb-goals").insertAdjacentHTML("afterbegin", rings || "");
-
-      var hist = Object.keys(data.months).sort().slice(-12);
-      if (hist.length > 1) {
-        var hm = hist.map(function (ym2) { var q = compute(ym2); return { ym: ym2, income: q.income, bills: q.ob, spent: q.goals.reduce(function (s, g) { return s + g.spent; }, 0), savings: q.savings }; });
-        $("#vgb-trend").innerHTML = CHARTS.monthlyTrend({ currency: CUR, months: hm, current: ym }) || "";
-      } else {
-        $("#vgb-trend").innerHTML = '<p class="vgb-dim">Open two months and the trend appears here.</p>';
-      }
-      $("#vgb-forecast").innerHTML = CHARTS.monthlyTrend({ currency: CUR, months: trendMonths(ym, 12), current: ym }) || "";
-    } catch (e) { /* charts are decoration - the app must keep working without them */ }
-  }
-
-  /* ---------- planner: budget every area from income minus bills ---------- */
-  var DEFAULT_WEIGHT = { groceries: 40, eating_out: 15, entertainment: 15, gas_fillups: 15, household: 15 };
-
-  function suggestAllocation(ym) {
-    var p = compute(ym);
-    var goalCats = cats("goal").filter(function (c) { return c.enabled !== false; });
-    var weightSum = goalCats.reduce(function (s, c) { return s + (num(c.suggest_weight) || DEFAULT_WEIGHT[c.id] || 10); }, 0);
-    var pool = Math.round(Math.max(0, p.available) * 100) / 100;
-    var out = [], running = 0;
-    goalCats.forEach(function (c, i) {
-      var w = num(c.suggest_weight) || DEFAULT_WEIGHT[c.id] || 10;
-      var s = pool <= 0 ? 0 : (i === goalCats.length - 1 ? Math.round((pool - running) * 100) / 100 : Math.round((pool * w / Math.max(1, weightSum)) * 100) / 100);
-      running = Math.round((running + s) * 100) / 100;
-      out.push({ id: c.id, label: c.label, current: Math.round(num(c.target || c.amount, 0) * 100) / 100, suggest: s,
-        weight: w, kind: GOAL_KIND[c.id] || "home", color: GOAL_COLOR[GOAL_KIND[c.id]] || GOAL_COLOR.home,
-        weekly: c.weekly_split, weeks: weeksOf(ym) });
-    });
-    return { rows: out, pool: pool, p: p };
-  }
-
-  function renderPlanner() {
-    var s = suggestAllocation(month), p = s.p;
-    var note = "";
-    if (p.income <= 0) {
-      note = '<p class="vgb-warn">No income set yet. Set it once in the setup or in SETTINGS and every area gets budgeted from it.</p>';
-    } else if (p.available < 0) {
-      note = '<p class="vgb-warn">Bills and the savings slice already exceed income by ' + money(-p.available) +
-        ". The areas cannot be funded this month - reduce a bill, lower the savings percent, or add income.</p>";
-    } else {
-      note = '<p class="vgb-dim">Funding pool for the areas this month: <b class="pos">' + money(s.pool) +
-        "</b> (" + money(p.income) + " in, " + money(p.ob) + " bills, " + money(p.savings) + " savings).</p>";
+    var body = "", step = wiz.step;
+    if (step === 0) body = "<h3>WEEKLY PLANNING, REAL MONEY</h3><p>You set income and bills once. The app splits the plan into weeks, tracks what has ACTUALLY arrived with a MONEY ARRIVED button, and keeps every week editable. Everything stays in this browser.</p>";
+    if (step === 1) body = "<h3>RECURRING INCOME</h3><p>Add up to 3 monthly income lines with the day you expect them.</p>" + added(d.income, function (o) { return "DAY " + o.day + " . " + M.fmt(o.amount_c, s); }) + '<div class="vgb-inline"><input id="wz-inc-label" class="vgb-inp wide" placeholder="Label"><input id="wz-inc-amount" class="vgb-inp" placeholder="Amount"><input id="wz-inc-day" class="vgb-inp num" value="1"><button class="vgb-btn add" data-action="wz-add-income">ADD INCOME</button></div>';
+    if (step === 2) body = "<h3>RECURRING BILLS</h3><p>Add bills with due day. Monthly is the default cycle; edit cycles later in SETTINGS.</p>" + added(d.bills, function (o) { return M.fmt(o.amount_c, s); }) + '<div class="vgb-inline"><input id="wz-bill-label" class="vgb-inp wide" placeholder="Bill"><input id="wz-bill-amount" class="vgb-inp" placeholder="Amount"><input id="wz-bill-day" class="vgb-inp num" value="1"><button class="vgb-btn add" data-action="wz-add-bill">ADD BILL</button></div>';
+    if (step === 3) body = "<h3>SPENDING AREAS</h3><p>Groceries, out to eat, fuel - the areas you budget. The plan splits income minus bills minus savings across them.</p>" + added(d.areas, function (o) { return M.fmt(o.monthly_c, s); }) + '<div class="vgb-inline"><input id="wz-area-label" class="vgb-inp wide" placeholder="Area"><input id="wz-area-monthly" class="vgb-inp" placeholder="Monthly"><button class="vgb-btn add" data-action="wz-add-area">ADD AREA</button></div>';
+    if (step === 4) body = "<h3>SAVINGS SLICE</h3><p>What share of income goes to savings before spending? This feeds goals automatically.</p><div class=\"vgb-inline\"><label class=\"vgb-dim\">SAVINGS %</label><input id=\"wz-sp\" class=\"vgb-inp num\" value=\"" + d.savings_percent + "\"></div>";
+    if (step === 5) body = "<h3>SAVINGS GOALS . SKIPPABLE</h3><p>Optional. Add one now or later in GOALS.</p>" + added(d.goals, function (o) { return M.fmt(o.target_c, s); }) + '<div class="vgb-inline"><input id="wz-goal-label" class="vgb-inp wide" placeholder="Goal"><input id="wz-goal-target" class="vgb-inp" placeholder="Target"><button class="vgb-btn add" data-action="wz-add-goal">ADD GOAL</button></div>';
+    if (step === 6) body = "<h3>BIG PURCHASES . SKIPPABLE</h3><p>Optional. Save toward one named buy.</p>" + added(d.purchases, function (o) { return M.fmt(o.est_cost_c, s); }) + '<div class="vgb-inline"><input id="wz-pur-label" class="vgb-inp wide" placeholder="Purchase"><input id="wz-pur-cost" class="vgb-inp" placeholder="Est cost"><button class="vgb-btn add" data-action="wz-add-purchase">ADD PURCHASE</button></div>';
+    if (step === 7) {
+      var tot = K.monthTotals(d, todayIso().slice(0, 7));
+      body = "<h3>REVIEW</h3><p>Income: " + d.income.length + " lines . Bills: " + d.bills.length + " . Areas: " + d.areas.length + " . Goals: " + d.goals.length + " . Purchases: " + d.purchases.length + ".</p>" +
+        '<div class="vgb-calc"><div class="vgb-cline tot"><span>THIS MONTH: EXPECTED</span><b class="cyan">' + M.fmt(tot.incomeC, s) + "</b></div>" +
+        '<div class="vgb-cline"><span>BILLS</span><b class="neg">' + M.fmt(tot.billsC, s) + "</b></div>" +
+        '<div class="vgb-cline"><span>SAVINGS</span><b class="vio">' + M.fmt(tot.savingsC, s) + "</b></div></div>";
     }
-    $("#vgb-plan-note").innerHTML = note;
-    $("#vgb-planner").innerHTML = s.rows.map(function (r) {
-      var delta = Math.round((r.suggest - r.current) * 100) / 100;
-      return '<div class="vgb-area"><div class="vgb-area-top"><b>' + esc(r.label) + "</b>" +
-        '<span class="vgb-pill" style="color:' + r.color + ';border-color:' + r.color + '">' + esc(r.kind) + "</span></div>" +
-        '<div class="vgb-area-figure"><label>Suggested</label><b style="color:' + r.color + '">' + money(r.suggest) + "</b></div>" +
-        '<div class="vgb-bar"><i style="width:' + (s.pool > 0 ? Math.max(0, Math.min(100, r.suggest / s.pool * 100)) : 0) + '%"></i></div>' +
-        '<p class="vgb-dim">' + (r.weekly ? "About " + money(Math.floor((r.suggest / r.weeks) * 100) / 100) + " a week across " + r.weeks + " weeks. " : "") +
-        "Now in plan: " + money(r.current) + (delta ? " (" + (delta > 0 ? "+" : "-") + money(Math.abs(delta)) + ")" : "") + "</p>" +
-        '<div class="vgb-inline"><input id="vgb-f-set_' + esc(r.id) + '" type="number" min="0" step="1" value="' + r.suggest + '" aria-label="Amount for ' + esc(r.label) + '">' +
-        '<button data-action="apply-one" data-id="' + esc(r.id) + '">Apply</button></div></div>';
-    }).join("");
+    var btns = '<div class="vgb-btnrow">';
+    if (step < 7) btns += '<button class="vgb-btn add" data-action="wz-next">' + (step === 0 ? "START SETUP &rarr;" : "NEXT &rarr;") + "</button>";
+    else btns += '<button class="vgb-btn money" data-action="wz-finish">OPEN WEEK DASHBOARD</button>';
+    if (step > 0 && step !== 7) btns += '<button class="vgb-btn ghost" data-action="wz-skip">SKIP THIS STEP</button>';
+    if (step > 0) btns += '<button class="vgb-btn ghost" data-action="wz-back">&larr; BACK</button>';
+    btns += "</div>";
+    return '<div class="vgb-wizard"><div class="vgb-rail">' + rail + '</div><article class="vgb-card">' + body + btns + '<p id="wznote" class="vgb-dim"></p></article></div>';
   }
 
-  function applyOne(id, value) {
-    var c = (data.settings.categories || []).filter(function (x) { return x.id === id; })[0];
-    if (!c) return;
-    c.target = Math.max(0, Math.round(num(value, 0) * 100) / 100);
-    if (c.group !== "goal") c.group = "goal";
-    save();
+  /* ---------- render ---------- */
+  function render() {
+    if (!appRoot) return;
+    if (!doc().setup_done && !wiz) wiz = { step: 0 };
+    var inner;
+    if (wiz) inner = renderWizard();
+    else if (tab === "week") inner = renderWeek();
+    else if (tab === "month") inner = renderMonth();
+    else if (tab === "goals") inner = renderGoals();
+    else if (tab === "plan") inner = renderPlan();
+    else if (tab === "history") inner = renderHistory();
+    else inner = renderSettings();
+    var html = shell(inner);
+    html = html.replace("<select-placeholder/>", planOptions());
+    appRoot.innerHTML = html;
   }
 
   /* ---------- actions ---------- */
-  function saveSettings() {
-    var v = function (k) { return mount.querySelector('[data-key="' + k + '"]'); };
-    if (v("currency")) data.settings.currency = v("currency").value || "$";
-    if (v("savings_percent")) data.settings.savings_percent = Math.min(Math.max(num(v("savings_percent").value, 0), 0), 100);
-    (data.settings.income || []).forEach(function (r) {
-      var a = v("inc_amount_" + r.slot), l = v("inc_label_" + r.slot), d = v("inc_day_" + r.slot);
-      if (a) r.amount = num(a.value, 0);
-      if (l) r.label = l.value;
-      if (d) r.day = Math.min(Math.max(num(d.value, 1), 1), 31);
-    });
-    (data.settings.categories || []).forEach(function (c) {
-      var f;
-      if ((f = v("cat_label_" + c.id))) c.label = f.value;
-      if ((f = v("cat_group_" + c.id)) && GROUPS.indexOf(f.value) >= 0) c.group = f.value;
-      if ((f = v("cat_cadence_" + c.id)) && CAD.indexOf(f.value) >= 0) { c.cadence = f.value; c.every = WORD_CYCLE[c.cadence]; c.anchor = data.settings.start_month; }
-      if ((f = v("cat_amount_" + c.id))) { if (c.group === "goal") c.target = num(f.value, 0); else c.amount = num(f.value, 0); }
-      if ((f = v("cat_due_" + c.id))) c.due_day = Math.min(Math.max(num(f.value, 1), 1), 31);
-      if ((f = v("cat_split_" + c.id))) c.weekly_split = f.checked;
-      if ((f = v("cat_enabled_" + c.id))) c.enabled = f.checked;
-    });
-    CUR = data.settings.currency || "$";
-    save();
-    $("#vgb-setnote").textContent = "Saved to this browser at " + new Date().toLocaleString() + ".";
-    render();
+  function getVal(id) { var e = appRoot.querySelector("#" + id); return e ? e.value : ""; }
+  function note(msg) { var e = appRoot.querySelector("#vgb-note") || appRoot.querySelector("#wznote"); if (e) e.textContent = msg; }
+  function findO(kind, id) {
+    var list = kind === "goal" ? doc().goals : doc().purchases, o = null;
+    list.forEach(function (x) { if (x.id === id) o = x; });
+    return o;
   }
 
-  mount.addEventListener("click", function (ev) {
-    var b = ev.target.closest("[data-action]");
-    if (!b) return;
-    var a = b.dataset.action;
-    if (a === "tab") { tab = b.dataset.tab; render(); }
-    else if (a === "apply-one") { applyOne(b.dataset.id, $("#vgb-f-set_" + b.dataset.id).value); render(); }
-    else if (a === "apply-all") { suggestAllocation(month).rows.forEach(function (r) { applyOne(r.id, r.suggest); }); render(); }
-    else if (a === "reset-suggest") { render(); }
-    else if (a === "prev") { month = shift(month, -1); render(); }
-    else if (a === "next") { month = shift(month, 1); render(); }
-    else if (a === "open-month") { month = b.dataset.ym; tab = "plan"; render(); }
-    else if (a === "newplan") {
-      var nm = ($("#vgb-newplan").value || "").trim();
-      if (!nm) { $("#vgb-newplan").placeholder = "Type a name first"; return; }
-      all = loadAll();
-      all.profiles[nm] = null;
-      active = nm;
-      blankData();
-      all.profiles[active] = data;
-      save(); wizOpen(); render();
-    }
-    else if (a === "add-gig") {
-      monthData(month).gigs.push({ id: uid(), label: $("#vgb-gig-label").value || "Odd job", amount: num($("#vgb-gig-amount").value, 0), day: num($("#vgb-gig-day").value, 1) });
-      save(); render();
-    }
-    else if (a === "del-gig") {
-      var m = monthData(month);
-      m.gigs = m.gigs.filter(function (g) { return g.id !== b.dataset.id; });
-      save(); render();
-    }
-    else if (a === "add-entry") {
-      var cat = $("#vgb-entry-cat").value;
-      if (!cat) return;
-      var st = catState(month, cat);
-      st.entries.push({ id: uid(), amount: num($("#vgb-entry-amount").value, 0), note: $("#vgb-entry-note").value || "", date: ($("#vgb-entry-date").value || month + "-01") });
-      save(); render();
-    }
-    else if (a === "del-entry") {
-      var st2 = catState(month, b.dataset.cat);
-      st2.entries = st2.entries.filter(function (e) { return e.id !== b.dataset.id; });
-      save(); render();
-    }
-    else if (a === "save-settings") saveSettings();
-    else if (a === "run-setup") wizOpen();
-    else if (a === "delete-month") {
-      if (confirm("Delete " + month + " data? Recurring income stays set.")) { delete data.months[month]; save(); render(); }
-    }
-    else if (a === "reset-plan") {
-      if (confirm("Reset this plan? Its data is removed from this browser only.")) {
-        blankData(); all = loadAll(); all.profiles[active] = data; save(); wizOpen(); render();
+  function onClick(ev) {
+    var el = ev.target.closest ? ev.target.closest("[data-action]") : null;
+    if (!el) return;
+    var d = doc(), a = el.getAttribute("data-action"), id = el.getAttribute("data-id"), kind = el.getAttribute("data-kind");
+    switch (a) {
+      case "tab": tab = el.getAttribute("data-tab"); wiz = null; render(); break;
+      case "dismiss-mig": migratedNote = null; render(); break;
+      case "prev": case "next": case "today":
+        if (a === "today") { curYm = todayIso().slice(0, 7); setWk(todayWk()); }
+        else if (tab === "week") { var t = C.parseISO(curWk); t = C.addDays(t, a === "prev" ? -7 : 7); setWk(C.iso(t)); }
+        else { var p = curYm.split("-"); var nd = new Date(Date.UTC(+p[0], +p[1] - 1 + (a === "prev" ? -1 : 1), 1)); curYm = C.iso(nd).slice(0, 7); }
+        render(); break;
+      case "goto-week": setWk(el.getAttribute("data-wk")); tab = "week"; render(); break;
+      case "arrive": {
+        var expected = null;
+        K.weekData(d, curWk).expected.forEach(function (x) { if (x.src.id === id) expected = x; });
+        var amt = window.prompt("ACTUAL AMOUNT RECEIVED (EDIT FOR PARTIAL):", expected ? (expected.expected_c / 100).toFixed(2) : "0");
+        if (amt == null) break;
+        var c = M.parseC(amt); if (c <= 0) { note("AMOUNT MUST BE GREATER THAN ZERO."); break; }
+        var date = window.prompt("RECEIPT DATE (YYYY-MM-DD):", todayIso());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) date = todayIso();
+        var tw = ensureWeek(C.wkey(C.parseISO(date), d.week_start));
+        tw.income_received.push({ id: X.uid("rc"), income_id: id, amount_c: c, at: date, partial: expected ? c < expected.expected_c : false });
+        commit(); render(); break;
+      }
+      case "undo-receipt":
+        Object.keys(d.weeks).forEach(function (wk) { d.weeks[wk].income_received = (d.weeks[wk].income_received || []).filter(function (r) { return r.id !== id; }); });
+        commit(); render(); break;
+      case "reset-week": ensureWeek(curWk).budgets = {}; commit(); render(); break;
+      case "add-spend": {
+        var cat = getVal("vgb-entry-cat"), amt2 = M.parseC(getVal("vgb-entry-amount")), date2 = getVal("vgb-entry-date");
+        if (!cat) { note("ADD A SPENDING AREA FIRST (SETTINGS)."); break; }
+        if (amt2 <= 0) { note("AMOUNT MUST BE GREATER THAN ZERO."); break; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date2)) { note("DATE MUST LOOK LIKE 2026-12-14."); break; }
+        var tw2 = ensureWeek(C.wkey(C.parseISO(date2), d.week_start)), label = "";
+        d.areas.forEach(function (x) { if (x.id === cat) label = x.label; });
+        tw2.actuals.push({ id: X.uid("act"), cat_id: cat, label: label, amount_c: amt2, note: getVal("vgb-entry-note") || "", at: date2 });
+        commit(); render(); break;
+      }
+      case "del-actual":
+        Object.keys(d.weeks).forEach(function (wk) { d.weeks[wk].actuals = (d.weeks[wk].actuals || []).filter(function (e) { return e.id !== id; }); });
+        commit(); render(); break;
+      case "add-oneoff": {
+        var mo = d.months[curYm] = d.months[curYm] || { income_overrides: [], bill_overrides: {}, notes: "" };
+        var c2 = M.parseC(getVal("vgb-ov-amount"));
+        if (!getVal("vgb-ov-label") || c2 <= 0) { note("LABEL AND AMOUNT ARE REQUIRED."); break; }
+        mo.income_overrides.push({ id: X.uid("one"), label: getVal("vgb-ov-label"), amount_c: c2, day: Math.max(1, Math.min(31, +getVal("vgb-ov-day") || 1)) });
+        commit(); render(); break;
+      }
+      case "del-oneoff": {
+        var mo2 = d.months[curYm]; if (mo2) mo2.income_overrides = (mo2.income_overrides || []).filter(function (r) { return r.id !== id; });
+        commit(); render(); break;
+      }
+      case "regen-month": {
+        var replaced = [], wks = C.monthWeeks(curYm, d.week_start), sug = K.suggestedWeekly(d, curYm);
+        d.areas.forEach(function (ar) {
+          wks.forEach(function (w) {
+            var wk = C.iso(w), wd = d.weeks[wk];
+            if (wd && wd.budgets && typeof wd.budgets[ar.id] === "number" && wd.budgets[ar.id] !== (sug[ar.id] || {})[wk]) replaced.push(ar.label + " " + C.wkLabel(wk));
+          });
+        });
+        var msg = "REGENERATE SUGGESTIONS FOR " + C.label(curYm) + "? ACTUALS AND RECEIPTS ARE KEPT.";
+        if (replaced.length) msg += "\n" + replaced.length + " MANUAL EDITS WILL BE REPLACED:\n" + replaced.slice(0, 20).join("\n");
+        if (!window.confirm(msg)) break;
+        wks.forEach(function (w) { ensureWeek(C.iso(w)).budgets = {}; });
+        commit(); render(); break;
+      }
+      case "add-goal": {
+        if (d.goals.length >= CAP.goals) { note("MAX " + CAP.goals + " GOALS."); break; }
+        var lab = getVal("vgb-goal-label"), tgt = M.parseC(getVal("vgb-goal-target")), dl = getVal("vgb-goal-deadline");
+        if (!lab || tgt <= 0) { note("NAME AND TARGET ARE REQUIRED."); break; }
+        d.goals.push({ id: X.uid("goal"), label: lab, target_c: tgt, deadline: /^\d{4}-\d{2}-\d{2}$/.test(dl) ? dl : null, weekly_c: null, auto_feed: true, events: [] });
+        commit(); render(); break;
+      }
+      case "add-purchase": {
+        if (d.purchases.length >= CAP.purchases) { note("MAX " + CAP.purchases + " PURCHASES."); break; }
+        var plab = getVal("vgb-pur-label"), cost = M.parseC(getVal("vgb-pur-cost")), pdl = getVal("vgb-pur-deadline");
+        if (!plab || cost <= 0) { note("NAME AND COST ARE REQUIRED."); break; }
+        d.purchases.push({ id: X.uid("pur"), label: plab, est_cost_c: cost, deadline: /^\d{4}-\d{2}-\d{2}$/.test(pdl) ? pdl : null, weekly_c: null, auto_feed: true, status: "saving", events: [], actual_cost_c: null });
+        commit(); render(); break;
+      }
+      case "add-contrib": {
+        var o = findO(kind, id); if (!o) break;
+        if (kind === "goal" && o.target_c && K.goalSaved(o) >= o.target_c) {
+          if (!window.confirm("THIS GOAL IS ALREADY FUNDED. CONTRIBUTE MORE ANYWAY?")) break;
+        }
+        var amt3 = M.parseC(window.prompt("CONTRIBUTION AMOUNT:", "0"));
+        if (amt3 <= 0) break;
+        var cdate = window.prompt("DATE (YYYY-MM-DD):", todayIso());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cdate || "")) cdate = todayIso();
+        (o.events = o.events || []).push({ id: X.uid("ev"), amount_c: amt3, at: cdate, note: "", src: "manual" });
+        commit(); render(); break;
+      }
+      case "undo-contrib": { var o2 = findO(kind, id); if (o2 && o2.events && o2.events.length) o2.events.pop(); commit(); render(); break; }
+      case "mark-bought": {
+        var p3 = findO("purchase", id); if (!p3) break;
+        var ac = M.parseC(window.prompt("ACTUAL PURCHASE PRICE:", (p3.est_cost_c / 100).toFixed(2)));
+        if (ac <= 0) { note("ACTUAL PRICE IS REQUIRED."); break; }
+        var bdate = window.prompt("PURCHASE DATE (YYYY-MM-DD):", todayIso());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(bdate || "")) bdate = todayIso();
+        p3.status = "bought"; p3.actual_cost_c = ac; p3.bought_at = bdate;
+        var bw = ensureWeek(C.wkey(C.parseISO(bdate), d.week_start));
+        bw.actuals.push({ id: X.uid("act"), cat_id: p3.id, label: "PURCHASE: " + p3.label, amount_c: ac, note: "big purchase", at: bdate });
+        commit(); render(); break;
+      }
+      case "edit-o": {
+        var o3 = findO(kind, id); if (!o3) break;
+        var nl = window.prompt("LABEL:", o3.label); if (nl != null && nl) o3.label = nl;
+        var isGoal = kind === "goal";
+        var nt = window.prompt((isGoal ? "TARGET" : "ESTIMATED COST") + " AMOUNT:", (((isGoal ? o3.target_c : o3.est_cost_c)) / 100).toFixed(2));
+        var ntC = M.parseC(nt);
+        if (nt != null && ntC > 0) { if (isGoal) o3.target_c = ntC; else o3.est_cost_c = ntC; }
+        var nd2 = window.prompt("DEADLINE (BLANK = NONE):", o3.deadline || "");
+        o3.deadline = /^\d{4}-\d{2}-\d{2}$/.test(nd2 || "") ? nd2 : null;
+        var nw = window.prompt("EXPLICIT WEEKLY AMOUNT (BLANK = COMPUTED):", o3.weekly_c ? (o3.weekly_c / 100).toFixed(2) : "");
+        o3.weekly_c = nw && M.parseC(nw) > 0 ? M.parseC(nw) : null;
+        o3.auto_feed = window.confirm("AUTO-FEED THE SAVINGS SLICE INTO THIS " + (isGoal ? "GOAL" : "PURCHASE") + "?");
+        commit(); render(); break;
+      }
+      case "del-o": {
+        if (!window.confirm("DELETE THIS " + (kind === "goal" ? "GOAL" : "PURCHASE") + " AND ITS HISTORY?")) break;
+        if (kind === "goal") d.goals = d.goals.filter(function (x) { return x.id !== id; });
+        else d.purchases = d.purchases.filter(function (x) { return x.id !== id; });
+        commit(); render(); break;
+      }
+      case "apply-area": case "apply-all": {
+        var wks2 = C.monthWeeks(curYm, d.week_start), sugAreas = {};
+        if (a === "apply-area") sugAreas[id] = +el.getAttribute("data-amt");
+        else {
+          var pa = planAlloc(d, K.monthTotals(d, curYm));
+          if (pa.pool < 0) { note("POOL IS NEGATIVE - FIX BILLS/SAVINGS FIRST."); break; }
+          d.areas.forEach(function (ar, i) { sugAreas[ar.id] = pa.alloc[i]; });
+        }
+        d.areas.forEach(function (ar) {
+          if (typeof sugAreas[ar.id] !== "number") return;
+          var parts = M.splitC(sugAreas[ar.id], wks2.length);
+          wks2.forEach(function (w, i2) { var wd = ensureWeek(C.iso(w)); wd.budgets = wd.budgets || {}; wd.budgets[ar.id] = parts[i2]; });
+        });
+        commit(); render(); break;
+      }
+      case "add-income": {
+        if (d.income.length >= CAP.income) { note("MAX " + CAP.income + " INCOME LINES."); break; }
+        var il = getVal("vgb-inc-label"), ic = M.parseC(getVal("vgb-inc-amount"));
+        if (!il || ic <= 0) { note("LABEL AND AMOUNT REQUIRED."); break; }
+        d.income.push({ id: X.uid("inc"), label: il, amount_c: ic, day: Math.max(1, Math.min(31, +getVal("vgb-inc-day") || 1)), kind: "other" });
+        commit(); render(); break;
+      }
+      case "del-income": d.income = d.income.filter(function (x) { return x.id !== id; }); commit(); render(); break;
+      case "add-bill": {
+        if (d.bills.length >= CAP.bills) { note("MAX " + CAP.bills + " BILLS."); break; }
+        var bl = getVal("vgb-bill-label"), bc = M.parseC(getVal("vgb-bill-amount"));
+        if (!bl || bc <= 0) { note("NAME AND AMOUNT REQUIRED."); break; }
+        var fx = appRoot.querySelector("#vgb-bill-fixed");
+        d.bills.push({ id: X.uid("bill"), label: bl, amount_c: bc, day: Math.max(1, Math.min(31, +getVal("vgb-bill-day") || 1)), cycle: +getVal("vgb-bill-cycle") || 1, fixed: !!(fx && fx.checked) });
+        commit(); render(); break;
+      }
+      case "del-bill": d.bills = d.bills.filter(function (x) { return x.id !== id; }); commit(); render(); break;
+      case "add-area": {
+        if (d.areas.length >= CAP.areas) { note("MAX " + CAP.areas + " AREAS."); break; }
+        var al = getVal("vgb-area-label"), am = M.parseC(getVal("vgb-area-monthly"));
+        if (!al || am <= 0) { note("NAME AND MONTHLY AMOUNT REQUIRED."); break; }
+        d.areas.push({ id: X.uid("area"), label: al, monthly_c: am, weight: Math.max(1, +getVal("vgb-area-weight") || 1) });
+        commit(); render(); break;
+      }
+      case "del-area": d.areas = d.areas.filter(function (x) { return x.id !== id; }); commit(); render(); break;
+      case "save-prefs": {
+        var newWs = +appRoot.querySelector("#vgb-ws").value;
+        if (newWs !== d.week_start) {
+          try { localStorage.setItem(BAK, JSON.stringify(store)); } catch (e) {}
+          var rekeyed = 0, oldWeeks = d.weeks; d.weeks = {};
+          Object.keys(oldWeeks).forEach(function (wk) {
+            var mid = C.addDays(C.parseISO(wk), 3), nk = C.wkey(mid, newWs);
+            if (nk !== wk) rekeyed++;
+            d.weeks[nk] = oldWeeks[wk];
+          });
+          d.week_start = newWs;
+          commit();
+          note("WEEK-START CHANGED. " + rekeyed + " WEEK RECORDS WERE RE-KEYED. A BACKUP WAS TAKEN FIRST.");
+        }
+        var curEl = appRoot.querySelector("#vgb-cur"); if (curEl && curEl.value) d.currency = curEl.value;
+        var spEl = appRoot.querySelector("#vgb-sp"); if (spEl) d.savings_percent = Math.max(0, Math.min(100, +spEl.value || 0));
+        var obEl = appRoot.querySelector("#vgb-ob"); if (obEl) d.opening_balance_c = M.parseC(obEl.value);
+        commit(); render(); break;
+      }
+      case "export": {
+        var blob = new Blob([JSON.stringify(d, null, 1)], { type: "application/json" });
+        var aEl = document.createElement("a");
+        aEl.href = URL.createObjectURL(blob); aEl.download = store.active.replace(/[^a-z0-9_-]/gi, "_") + "-budget.json";
+        document.body.appendChild(aEl); aEl.click(); document.body.removeChild(aEl);
+        break;
+      }
+      case "reset-demo":
+        if (!window.confirm("RESET THIS PLAN? EVERYTHING IN IT IS REMOVED. EXPORT FIRST IF UNSURE.")) break;
+        store.plans[store.active] = X.blankPlanDoc(); commit(); tab = "week"; render(); break;
+      case "new-plan": {
+        var np = (getVal("vgb-newplan") || "").trim();
+        if (!np || Object.keys(store.plans).length >= CAP.plans || store.plans[np]) { note("NEED A NEW, UNIQUE PLAN NAME (MAX " + CAP.plans + ")."); break; }
+        store.plans[np] = X.blankPlanDoc(); store.active = np; commit(); tab = "week"; render(); break;
+      }
+      case "dup-plan": {
+        var dp = (getVal("vgb-newplan") || "").trim();
+        if (!dp || store.plans[dp] || Object.keys(store.plans).length >= CAP.plans) { note("NEED A NEW, UNIQUE PLAN NAME."); break; }
+        var copy = JSON.parse(JSON.stringify(d));
+        copy.weeks = {}; copy.months = {};
+        copy.goals.forEach(function (g) { g.events = []; });
+        copy.purchases.forEach(function (p) { p.events = []; p.status = "saving"; p.actual_cost_c = null; });
+        store.plans[dp] = copy; store.active = dp; commit(); render(); break;
+      }
+      case "run-setup": wiz = { step: 0 }; render(); break;
+      case "wz-next": case "wz-skip": wiz.step++; render(); break;
+      case "wz-back": wiz.step--; render(); break;
+      case "wz-finish": d.setup_done = true; commit(); wiz = null; runAutoFeed(); tab = "week"; render(); break;
+      case "wz-add-income": {
+        if (d.income.length >= CAP.income) { note("MAX " + CAP.income + "."); break; }
+        var wl = getVal("wz-inc-label"), wc = M.parseC(getVal("wz-inc-amount"));
+        if (!wl || wc <= 0) { note("LABEL AND AMOUNT REQUIRED."); break; }
+        d.income.push({ id: X.uid("inc"), label: wl, amount_c: wc, day: +getVal("wz-inc-day") || 1, kind: "other" });
+        commit(); render(); break;
+      }
+      case "wz-add-bill": {
+        if (d.bills.length >= CAP.bills) { note("MAX " + CAP.bills + "."); break; }
+        var wb = getVal("wz-bill-label"), wbA = M.parseC(getVal("wz-bill-amount"));
+        if (!wb || wbA <= 0) { note("NAME AND AMOUNT REQUIRED."); break; }
+        d.bills.push({ id: X.uid("bill"), label: wb, amount_c: wbA, day: +getVal("wz-bill-day") || 1, cycle: 1, fixed: false });
+        commit(); render(); break;
+      }
+      case "wz-add-area": {
+        if (d.areas.length >= CAP.areas) { note("MAX " + CAP.areas + "."); break; }
+        var wa = getVal("wz-area-label"), waC = M.parseC(getVal("wz-area-monthly"));
+        if (!wa || waC <= 0) { note("NAME AND AMOUNT REQUIRED."); break; }
+        d.areas.push({ id: X.uid("area"), label: wa, monthly_c: waC, weight: 15 });
+        commit(); render(); break;
+      }
+      case "wz-add-goal": {
+        if (d.goals.length >= CAP.goals) { note("MAX " + CAP.goals + "."); break; }
+        var wg = getVal("wz-goal-label"), wgC = M.parseC(getVal("wz-goal-target"));
+        if (!wg || wgC <= 0) { note("NAME AND TARGET REQUIRED."); break; }
+        d.goals.push({ id: X.uid("goal"), label: wg, target_c: wgC, deadline: null, weekly_c: null, auto_feed: true, events: [] });
+        commit(); render(); break;
+      }
+      case "wz-add-purchase": {
+        if (d.purchases.length >= CAP.purchases) { note("MAX " + CAP.purchases + "."); break; }
+        var wp = getVal("wz-pur-label"), wpC = M.parseC(getVal("wz-pur-cost"));
+        if (!wp || wpC <= 0) { note("NAME AND COST REQUIRED."); break; }
+        d.purchases.push({ id: X.uid("pur"), label: wp, est_cost_c: wpC, deadline: null, weekly_c: null, auto_feed: true, status: "saving", events: [], actual_cost_c: null });
+        commit(); render(); break;
       }
     }
-    else if (a === "wiz-back") { if (step > 0) { wizApply(); save(); step--; wizDraw(); } }
-    else if (a === "wiz-next") {
-      if (step < 4) { wizApply(); save(); step++; wizDraw(); }
-      else wizFinish();
-    }
-  });
+  }
 
-  mount.addEventListener("change", function (ev) {
-    var el = ev.target.closest("[data-key]");
-    if (!el) {
-      if (ev.target.id === "vgb-plan") {
-        all = loadAll();
-        active = ev.target.value;
-        data = all.profiles[active] || blankData();
-        if (!data.settings || !data.settings.categories || !data.settings.categories.length) data = blankData();
-        data.months = data.months || {};
-        all.profiles[active] = data;
-        save();
-        CUR = data.settings.currency || "$";
-        render();
-      }
-      return;
+  function onChange(ev) {
+    var el = ev.target;
+    if (el.id === "vgb-plan") { store.active = el.value; commit(); render(); }
+    if (el.id === "vgb-import") {
+      var f = el.files && el.files[0]; if (!f) return;
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var obj = JSON.parse(fr.result);
+          if (!obj || obj.version !== 2 || !X.validDoc(obj)) { note("IMPORT REJECTED: NOT A VALID v2 PLAN. CURRENT PLAN UNCHANGED."); return; }
+          try { localStorage.setItem(BAK, JSON.stringify(store)); } catch (e) {}
+          store.plans[store.active] = obj; commit(); render();
+          note("IMPORT OK. A BACKUP OF THE PREVIOUS PLAN WAS TAKEN.");
+        } catch (e) { note("IMPORT REJECTED: FILE IS NOT READABLE JSON. CURRENT PLAN UNCHANGED."); }
+      };
+      fr.readAsText(f);
     }
-    var k = el.dataset.key;
-    if (k.indexOf("_occ_") > 0) {
-      var parts = k.split("_occ_"), cid = parts[0], n = parseInt(parts[1], 10);
-      var st = catState(month, cid);
-      st.occ_paid[n - 1] = el.checked;
-      var cat = (data.settings.categories || []).filter(function (c) { return c.id === cid; })[0];
-      st.paid = !!(cat && st.occ_paid.filter(Boolean).length >= occurrences(month, cat).length);
-      save(); render();
-    } else if (k.slice(-5) === "_paid") {
-      catState(month, k.slice(0, -5)).paid = el.checked;
-      save(); render();
+  }
+  function onBlur(ev) {
+    var el = ev.target;
+    if (el.getAttribute && el.getAttribute("data-action") === "set-budget") {
+      var areaId = el.getAttribute("data-id"), v = M.parseC(el.value);
+      var wk = ensureWeek(curWk);
+      if (!String(el.value).trim()) delete wk.budgets[areaId];
+      else wk.budgets[areaId] = v;
+      commit(); render();
     }
-  });
+    if (el.id === "wz-sp") { doc().savings_percent = Math.max(0, Math.min(100, +el.value || 0)); commit(); }
+  }
 
-  render();
-  if (!data.settings.setup_done) wizOpen();
-
-  window.__vgBudget = {
-    keys: { store: SKEY, active: AKEY },
-    get data() { return data; },
-    compute: compute,
-    recurringTotal: recurringTotal,
-    shift: shift, cycleApplies: cycleApplies, weeksOf: weeksOf,
-    setMonth: function (ym) { month = ym; render(); },
-    raw: function () { return localStorage.getItem(SKEY); }
-  };
+  function boot() {
+    appRoot = document.getElementById("vgdemo");
+    if (!appRoot) return;
+    appRoot.className = "vgb-app";
+    curYm = todayIso().slice(0, 7);
+    curWk = todayWk();
+    runAutoFeed();
+    appRoot.addEventListener("click", onClick);
+    appRoot.addEventListener("change", onChange);
+    appRoot.addEventListener("blur", onBlur, true);
+    render();
+    window.__vge = {
+      M: M, C: C, K: K, doc: doc, core: X,
+      setWk: setWk, setTab: function (t) { tab = t; wiz = null; render(); },
+      setCurYm: function (ym) { curYm = ym; },
+      render: render, runAutoFeed: runAutoFeed,
+      raw: function () { return localStorage.getItem(STORE); },
+      keys: { store: STORE, active: AKEY, bak: BAK, corrupt: CORRUPT, v1: V1KEY },
+      migratedNote: function () { return migratedNote; },
+      seed: function (fn) { fn(doc()); commit(); render(); }
+    };
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 })();

@@ -11,7 +11,7 @@ CSSV="165"; JSV="140"; CHV="131"
 # App assets served by a single page (demo.html): a separate version pin so the app can be
 # cache-busted without re-bussing the shared site.css/site.js pins. {{ASV}} in a page source
 # is replaced with ASV; pages without the token are untouched.
-ASV="6"; ASSETS=["budget-charts.js","budget-app.js","budget-app.css"]
+ASV="7"; ASSETS=["budget-charts.js","budget-core.js","budget-app.js","budget-app.css"]
 
 cfg=json.load(open("_build/config.json"))
 head=open("_partials/head.html").read()

@@ -346,7 +346,40 @@
     return b.join("");
   }
 
+  /* ---------- 5) weekly plan vs actual ---------- */
+  var WPA_MAX = 10;
+  function weeklyPlanVsActual(o) {
+    var items = ((o && o.items) || []).slice(0, WPA_MAX), n = items.length, i;
+    var scale = 0, top = null;
+    for (i = 0; i < n; i++) {
+      var p = num((items[i] || {}).planned), a = num((items[i] || {}).actual);
+      if (p > scale) scale = p; if (a > scale) scale = a;
+      if (!top || p + a > top.p + top.a) top = { p: p, a: a, l: label((items[i] || {}).label) };
+    }
+    var aria = n
+      ? "Weekly plan versus actual for " + n + " areas. Largest combined: " + top.l + ", planned " + raw(o, top.p) + ", actual " + raw(o, top.a) + "."
+      : "Weekly plan versus actual: no areas configured";
+    if (!n) return open(100, 10, aria, false) + "</svg>";
+    var scaleMax = scale > 0 ? scale : 1, H = n * 9 + 1;
+    var b = [open(100, H, aria, false)];
+    for (i = 0; i < n; i++) {
+      var it = items[i] || {}, pv = num(it.planned), av = num(it.actual), t = 1 + i * 9;
+      var fit = fitLabel(it.label, 96, 2.4);
+      b.push(txt(0, glyphTop(t + 2.4, fit.fs), esc(fit.lines.join(" ")), C.dim, fit.fs, "start"));
+      var pw = clamp((pv / scaleMax) * 100, 0, 100), aw = clamp((av / scaleMax) * 100, 0, 100);
+      b.push('<rect class="vgbc-track" x="0" y="' + r2(t + 3.4) + '" width="' + r2(pw || 0.4) + '" height="3" rx="1"' + st(C.dim, "opacity:.3") + ">" + tip(esc(label(it.label)) + " PLANNED " + raw(o, pv)) + "</rect>");
+      b.push('<rect class="vgbc-bar vgbc-bar-' + (av > pv ? "bill" : "spent") + '" x="0" y="' + r2(t + 3.4) + '" width="' + r2(aw) + '" height="3" rx="1"' + st(av > pv ? C.neg : C.cyan) + ">" + tip(esc(label(it.label)) + " ACTUAL " + raw(o, av)) + "</rect>");
+      if (aw >= 14) {
+        var amtS = raw(o, av), fsA = Math.min(BAR_FS_MAX, (aw - 2) / (amtS.length * CHAR_W));
+        if (fsA >= BAR_FS_MIN) b.push(txt(aw - 1, t + 3.4 + 2.2 + fsA * 0.1, esc(amtS), C.ink, fsA, "end", "font-weight:600"));
+      }
+    }
+    b.push("</svg>");
+    return b.join("");
+  }
+
   root.vgBudgetCharts = {
-    allocationBar: allocationBar, monthlyTrend: monthlyTrend, categoryRings: categoryRings, waterfall: waterfall
+    allocationBar: allocationBar, monthlyTrend: monthlyTrend, categoryRings: categoryRings, waterfall: waterfall,
+    weeklyPlanVsActual: weeklyPlanVsActual
   };
 })(typeof window !== "undefined" ? window : this);
