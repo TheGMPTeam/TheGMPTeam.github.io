@@ -27,7 +27,7 @@
     var neg = c < 0; c = Math.abs(c);
     var s = String(Math.floor(c / 100)), out = "";
     while (s.length > 3) { out = "," + s.slice(-3) + out; s = s.slice(0, -3); }
-    return (neg ? "-" : "") + sym + s + "." + pad(c % 100);
+    return (neg ? "-" : "") + sym + s + out + "." + pad(c % 100);
   };
   M.splitC = function (total, n) {
     if (n <= 0) return [];
@@ -83,8 +83,8 @@
     if (typeof d.opening_balance_c !== "number") d.opening_balance_c = 0;
     if (!/^\d{4}-\d{2}$/.test(d.start_month || "")) d.start_month = iso(new Date()).slice(0, 7);
     if (typeof d.currency !== "string" || !d.currency) d.currency = "$";
-    d.income.forEach(function (r) { r.id = r.id || uid("inc"); r.amount_c = Math.max(0, Math.round(r.amount_c || 0)); r.day = Math.max(1, Math.min(31, +r.day || 1)); });
-    d.bills.forEach(function (b) { b.id = b.id || uid("bill"); b.amount_c = Math.max(0, Math.round(b.amount_c || 0)); b.day = Math.max(1, Math.min(31, +b.day || 1)); b.cycle = [1, 2, 3, 6, 12].indexOf(+b.cycle) >= 0 ? +b.cycle : 1; });
+    d.income.forEach(function (r) { r.id = r.id || uid("inc"); r.amount_c = Math.max(0, Math.round(r.amount_c || 0)); var di = +r.day; if (!isFinite(di)) di = 1; r.day = Math.max(1, Math.min(31, di)); });
+    d.bills.forEach(function (b) { b.id = b.id || uid("bill"); b.amount_c = Math.max(0, Math.round(b.amount_c || 0)); var db = +b.day; if (!isFinite(db)) db = 1; b.day = Math.max(1, Math.min(31, db)); b.cycle = [1, 2, 3, 6, 12].indexOf(+b.cycle) >= 0 ? +b.cycle : 1; });
     d.areas.forEach(function (a) { a.id = a.id || uid("area"); a.monthly_c = Math.max(0, Math.round(a.monthly_c || 0)); a.weight = +a.weight || 1; });
     return true;
   }

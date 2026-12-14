@@ -10,7 +10,7 @@
       BAK = "vgbudget_demo_v2_bak", CORRUPT = "vgbudget_demo_v2_corrupt";
 
   function esc(s) {
-    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function todayIso() { return C.iso(new Date()); }
 
@@ -110,7 +110,7 @@
     var period = tab === "week" ? C.label(curYm) + " . WEEK " + C.wkLabel(curWk) : C.label(curYm);
     return '<div class="vgb-head"><div class="vgb-h1"><div class="vgb-title"><b>BUDGET PLANNER</b><span class="vgb-tag">v2 . BROWSER-SAVED</span></div>' +
       '<label class="vgb-dim" for="vgb-plan">PLAN</label><select id="vgb-plan"><select-placeholder/></select>' +
-      '<div class="vgb-monthnav"><button data-action="prev">&#9664;</button><b>' + period + '</b><button data-action="next">&#9654;</button></div>' +
+      '<div class="vgb-monthnav"><button data-action="prev" aria-label="Previous month">&#9664;</button><b>' + period + '</b><button data-action="next" aria-label="Next month">&#9654;</button></div>' +
       '<button data-action="today" class="vgb-btn ghost sm">TODAY</button></div>' +
       '<nav class="vgb-tabs">' + tabsHtml + "</nav></div>" +
       (saveError ? '<div class="vgb-warn red">' + saveError + "</div>" : "") +

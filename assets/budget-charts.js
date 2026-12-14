@@ -141,8 +141,8 @@
         plan makes the parts add up to more than the income, so the bar scales to the parts */
     for (i = 0; i < items.length; i++) if (!top || items[i].value > top.value) top = items[i];
     var aria = top
-      ? "Allocation of " + raw(o, total > 0 ? total : sum) + (sum > total && total > 0
-          ? " into parts totalling " + raw(o, sum) + ", " + raw(o, sum - total) + " more than is available" : "") +
+      ? "Allocation of " + money(o, total > 0 ? total : sum) + (sum > total && total > 0
+          ? " into parts totalling " + money(o, sum) + ", " + money(o, sum - total) + " more than is available" : "") +
         " across " + items.length + " parts. Largest: " + top.label +
         " " + raw(o, top.value) + " (" + pctOf(top.value, scale) + "%)."
       : "Allocation bar: nothing allocated yet";
