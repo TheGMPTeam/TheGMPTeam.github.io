@@ -1,6 +1,7 @@
 (function(){
   // v76m: outtakes page runs clean -- no mascot port, no chain/gear rig (James).
-  var CLEAN=document.body.hasAttribute('data-vgclean');
+  // v141: data-chrome="nav" pages (demo.html) are clean too -- mascot-free, own-UI pages.
+  var CLEAN=document.body.hasAttribute('data-vgclean')||document.body.getAttribute('data-chrome')==='nav';
   // Smooth section reveal: children of .wrap inside <section>/<header> fade+rise on scroll-in.
   (function(){
     if(!('IntersectionObserver' in window))return;

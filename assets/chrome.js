@@ -68,5 +68,9 @@
 
   var b = document.body;
   b.insertAdjacentHTML("afterbegin", NAV);
-  b.insertAdjacentHTML("beforeend", FOOT + SIDE + WALK);
+  // Chrome profile (v132, James 2026-12-14): <body data-chrome="nav"> keeps the
+  // top nav only - no footer, no side panel, no mascot walker (demo.html).
+  if (b.getAttribute("data-chrome") !== "nav") {
+    b.insertAdjacentHTML("beforeend", FOOT + SIDE + WALK);
+  }
 })();

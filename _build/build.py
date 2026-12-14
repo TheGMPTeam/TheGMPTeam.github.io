@@ -7,11 +7,11 @@ import json, os, sys
 OUT = "." if (len(sys.argv)>1 and sys.argv[1]=="--root") else "_build/dist"
 
 PAGES=["index.html","products.html","pay-for-work.html","games.html","videos.html","status.html","system.html","outtakes.html","schematic.html","demo.html"]
-CSSV="165"; JSV="140"; CHV="131"
+CSSV="165"; JSV="141"; CHV="132"
 # App assets served by a single page (demo.html): a separate version pin so the app can be
 # cache-busted without re-bussing the shared site.css/site.js pins. {{ASV}} in a page source
 # is replaced with ASV; pages without the token are untouched.
-ASV="7"; ASSETS=["budget-charts.js","budget-core.js","budget-app.js","budget-app.css"]
+ASV="8"; ASSETS=["budget-charts.js","budget-core.js","budget-app.js","budget-app.css"]
 
 cfg=json.load(open("_build/config.json"))
 head=open("_partials/head.html").read()

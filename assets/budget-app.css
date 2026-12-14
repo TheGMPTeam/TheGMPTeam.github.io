@@ -148,3 +148,8 @@
 #vgdemo .vgb-rail span.cur{border-color:var(--cyan,#00d9ff);color:#fff}
 #vgdemo .vgb-rail span.done{border-color:var(--vgb-pos);color:var(--vgb-pos)}
 @media (max-width:760px){#vgdemo .vgb-kpis,#vgdemo .vgb-kpis.six{grid-template-columns:repeat(2,minmax(0,1fr))}#vgdemo .vgb-cols{grid-template-columns:1fr}}
+
+/* ===== v2.1 full-page demo shell (James 2026-12-14) ===== */
+body[data-chrome=nav]{padding-right:0}
+body[data-chrome=nav] nav{margin-right:0}
+main#vgdemo{display:block;max-width:1440px;margin:0 auto;padding:14px 16px 48px;box-sizing:border-box}
