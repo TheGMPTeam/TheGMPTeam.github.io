@@ -180,7 +180,8 @@
   K.weekBudget = function (d, wk, areaId, suggested) {
     var w = d.weeks[wk];
     if (w && w.budgets && typeof w.budgets[areaId] === "number") return w.budgets[areaId];
-    return suggested && typeof suggested[areaId] === "number" ? suggested[areaId] : 0;
+    var sm = suggested && suggested[areaId];
+    return sm && typeof sm[wk] === "number" ? sm[wk] : 0;
   };
   K.contributionEvents = function (d) {
     var out = [];
@@ -202,6 +203,16 @@
       if ((wd.income_received || []).length || (wd.actuals || []).length) consider(w);
     });
     K.contributionEvents(d).forEach(function (e) { consider(e.at); });
+    var earliest = null;
+    Object.keys(seen).forEach(function (w) { if (!earliest || w < earliest) earliest = w; });
+    if (!earliest && /^\d{4}-\d{2}$/.test(d.start_month || "")) earliest = C.wkey(parseISO(d.start_month + "-01"), d.week_start);
+    if (earliest && parseISO(earliest) < wkStart) {
+      var wcur = parseISO(earliest);
+      for (var wg = 0; wg < 520 && wcur < wkStart; wg++, wcur = C.addDays(wcur, 7)) {
+        var wkx = C.wkey(wcur, d.week_start);
+        if (wkx && wkx !== wk) seen[wkx] = 1;
+      }
+    }
     Object.keys(seen).forEach(function (w) {
       var ym = w.slice(0, 7);
       var billsC = K.monthBills(d, ym).filter(function (r) { return C.inRange(r.date, w); }).reduce(function (s, r) { return s + r.amount_c; }, 0);
@@ -213,8 +224,8 @@
     });
     return c;
   };
-  K.weekData = function (d, wk) {
-    var ym = wk.slice(0, 7);
+  K.weekData = function (d, wk, ymHint) {
+    var ym = ymHint || wk.slice(0, 7);
     var income = K.monthIncome(d, ym).filter(function (r) { return C.inRange(r.date, wk); });
     var bills = K.monthBills(d, ym).filter(function (r) { return C.inRange(r.date, wk); });
     var sug = K.suggestedWeekly(d, ym);
@@ -225,7 +236,7 @@
     var billsC = bills.reduce(function (s, r) { return s + r.amount_c; }, 0);
     var budgets = {}, budgetsC = 0, edited = 0;
     d.areas.forEach(function (a) {
-      var v = K.weekBudget(d, wk, a.id, sug[a.id] || {});
+      var v = K.weekBudget(d, wk, a.id, sug);
       budgets[a.id] = v; budgetsC += v;
       if (w.budgets && typeof w.budgets[a.id] === "number") edited++;
     });

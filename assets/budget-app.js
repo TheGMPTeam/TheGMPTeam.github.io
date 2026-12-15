@@ -19,12 +19,13 @@
     try { localStorage.setItem(STORE, JSON.stringify(obj)); localStorage.setItem(AKEY, obj.active); saveError = null; }
     catch (e) { saveError = "SAVE FAILED - YOUR CHANGES ARE NOT SAVED (STORAGE FULL OR BLOCKED)"; }
   }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function loadStore() {
-    var raw = null;
-    try { raw = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { raw = null; }
-    if (raw === null && localStorage.getItem(STORE) !== null) {
-      try { localStorage.setItem(CORRUPT, localStorage.getItem(STORE)); } catch (e2) {}
-      try { localStorage.setItem(BAK, localStorage.getItem(STORE)); } catch (e3) {}
+    var raw = null, rawStr = lsGet(STORE);
+    try { raw = JSON.parse(rawStr || "null"); } catch (e) { raw = null; }
+    if (raw === null && rawStr !== null) {
+      try { localStorage.setItem(CORRUPT, rawStr); } catch (e2) {}
+      try { localStorage.setItem(BAK, rawStr); } catch (e3) {}
       raw = null;
     }
     if (raw && raw.version === 2 && raw.plans) {
@@ -32,8 +33,8 @@
       if (names0.length) { names0.forEach(function (n) { X.validDoc(raw.plans[n]); }); if (!raw.plans[raw.active]) raw.active = names0[0]; return raw; }
     }
     var v1raw = null;
-    try { v1raw = JSON.parse(localStorage.getItem(V1KEY) || "null"); } catch (e) { v1raw = null; }
-    var mig = v1raw ? X.migrateV1(v1raw, localStorage.getItem(AKEY)) : null;
+    try { v1raw = JSON.parse(lsGet(V1KEY) || "null"); } catch (e) { v1raw = null; }
+    var mig = v1raw ? X.migrateV1(v1raw, lsGet(AKEY)) : null;
     if (mig) {
       saveStoreObj(mig);
       migratedNote = "YOUR PLAN WAS UPGRADED TO WEEKLY PLANNING. THE ORIGINAL DATA IS KEPT IN THIS BROWSER.";
@@ -125,7 +126,7 @@
 
   /* ---------- WEEK ---------- */
   function renderWeek() {
-    var d = doc(), wd = K.weekData(d, curWk), s = sym();
+    var d = doc(), wd = K.weekData(d, curWk, curYm), s = sym();
     var h = '<section id="vgb-week-sec"><div class="vgb-kpis">' +
       kpi("EXPECTED THIS WEEK", M.fmt(wd.expectedC, s), "cyan") +
       kpi("ARRIVED", M.fmt(wd.arrivedC, s), wd.arrivedC > 0 ? "pos" : "neg") +
@@ -188,7 +189,7 @@
     var wks = C.monthWeeks(curYm, d.week_start);
     var edited = 0, monthArrived = 0, monthSpent = 0;
     wks.forEach(function (w) {
-      var wd = K.weekData(d, C.iso(w));
+      var wd = K.weekData(d, C.iso(w), curYm);
       monthArrived += wd.arrivedC; monthSpent += wd.actualsC;
       var x = d.weeks[C.iso(w)]; if (x && x.budgets && Object.keys(x.budgets).length) edited++;
     });
@@ -211,7 +212,7 @@
     }
     h += "</article><div class=\"vgb-wcols\">";
     wks.forEach(function (w, i) {
-      var wk = C.iso(w), wd = K.weekData(d, wk);
+      var wk = C.iso(w), wd = K.weekData(d, wk, curYm);
       var status = wd.expected.length ? (wd.expectedC > 0 && wd.arrivedC >= wd.expectedC ? "RECEIVED" : wd.arrivedC > 0 ? "PARTIAL" : "AWAITING") : "PLANNED";
       var outMonth = wk.slice(0, 7) !== curYm;
       h += '<div class="vgb-wcard' + (wk === curWk ? " cur" : "") + (outMonth ? " out" : "") + '"><div class="vgb-wch"><b>WEEK ' + (i + 1) + "</b><span class=\"vgb-dim\">" + C.wkLabel(wk) + '</span><span class="vgb-badge ' + status.toLowerCase() + '">' + status + "</span></div>" +
@@ -370,7 +371,7 @@
       h += '<div class="vgb-srow"><b>' + esc(a.label) + '</b><span class="vgb-dim">MONTHLY ' + M.fmt(a.monthly_c, s) + " . WEIGHT " + (a.weight || 1) + '</span><button class="vgb-btn ghost sm" data-action="del-area" data-id="' + a.id + '">DELETE</button></div>';
     });
     h += '<div class="vgb-inline"><input id="vgb-area-label" class="vgb-inp wide" placeholder="Area name"><input id="vgb-area-monthly" class="vgb-inp" placeholder="Monthly amount"><input id="vgb-area-weight" class="vgb-inp num" value="15"><button class="vgb-btn add" data-action="add-area">+ ADD AREA</button></div>';
-    h += '<h3 class="vgb-sub">PREFERENCES</h3><div class="vgb-inline"><label class="vgb-dim">WEEK STARTS</label><select id="vgb-ws"><option value="0"' + (d.week_start === 0 ? " selected" : "") + '>SUNDAY</option><option value="1"' + (d.week_start === 1 ? " selected" : "") + '>MONDAY</option><option value="6"' + (d.week_start === 6 ? " selected" : "") + '>SATURDAY</option></select><label class="vgb-dim">SYMBOL</label><select id="vgb-cur"><option>$</option><option>&euro;</option><option>&pound;</option></select><label class="vgb-dim">SAVINGS %</label><input id="vgb-sp" class="vgb-inp num" value="' + d.savings_percent + '"><label class="vgb-dim">OPENING BALANCE</label><input id="vgb-ob" class="vgb-inp" value="' + ((d.opening_balance_c || 0) / 100).toFixed(2) + '"><button class="vgb-btn add" data-action="save-prefs">SAVE PREFERENCES</button></div><p class="vgb-dim">CHANGING THE WEEK-START DAY RE-KEYS EXISTING WEEK RECORDS AND TAKES A BACKUP FIRST.</p>';
+    h += '<h3 class="vgb-sub">PREFERENCES</h3><div class="vgb-inline"><label class="vgb-dim">WEEK STARTS</label><select id="vgb-ws"><option value="0"' + (d.week_start === 0 ? " selected" : "") + '>SUNDAY</option><option value="1"' + (d.week_start === 1 ? " selected" : "") + '>MONDAY</option><option value="6"' + (d.week_start === 6 ? " selected" : "") + '>SATURDAY</option></select><label class="vgb-dim">SYMBOL</label><select id="vgb-cur"><option value="$"' + (d.currency === "$" ? " selected" : "") + '>$</option><option value="€"' + (d.currency === "€" ? " selected" : "") + '>&euro;</option><option value="£"' + (d.currency === "£" ? " selected" : "") + '>&pound;</option></select><label class="vgb-dim">SAVINGS %</label><input id="vgb-sp" class="vgb-inp num" value="' + d.savings_percent + '"><label class="vgb-dim">OPENING BALANCE</label><input id="vgb-ob" class="vgb-inp" value="' + ((d.opening_balance_c || 0) / 100).toFixed(2) + '"><button class="vgb-btn add" data-action="save-prefs">SAVE PREFERENCES</button></div><p class="vgb-dim">CHANGING THE WEEK-START DAY RE-KEYS EXISTING WEEK RECORDS AND TAKES A BACKUP FIRST.</p>';
     h += '<h3 class="vgb-sub">DATA</h3><div class="vgb-btnrow"><button class="vgb-btn ghost" data-action="export">EXPORT JSON</button><label class="vgb-btn ghost">IMPORT JSON<input type="file" id="vgb-import" accept=".json,application/json" style="display:none"></label><button class="vgb-btn ghost" data-action="reset-demo">RESET DEMO</button></div>';
     h += '<h3 class="vgb-sub">PLANS (MAX ' + CAP.plans + ')</h3><div class="vgb-btnrow"><input id="vgb-newplan" class="vgb-inp wide" placeholder="New plan name"><button class="vgb-btn ghost" data-action="new-plan">NEW PLAN</button><button class="vgb-btn ghost" data-action="dup-plan">DUPLICATE CURRENT</button><button class="vgb-btn ghost" data-action="run-setup">RUN SETUP WIZARD</button></div>';
     h += '<p id="vgb-note" class="vgb-dim"></p></article></div></section>';
@@ -454,7 +455,7 @@
       case "goto-week": setWk(el.getAttribute("data-wk")); tab = "week"; render(); break;
       case "arrive": {
         var expected = null;
-        K.weekData(d, curWk).expected.forEach(function (x) { if (x.src.id === id) expected = x; });
+        K.weekData(d, curWk, curYm).expected.forEach(function (x) { if (x.src.id === id) expected = x; });
         var amt = window.prompt("ACTUAL AMOUNT RECEIVED (EDIT FOR PARTIAL):", expected ? (expected.expected_c / 100).toFixed(2) : "0");
         if (amt == null) break;
         var c = M.parseC(amt); if (c <= 0) { note("AMOUNT MUST BE GREATER THAN ZERO."); break; }
